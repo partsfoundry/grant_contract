@@ -194,3 +194,46 @@ fn a_verb_never_widens_a_manifest() {
         "the two-word verb holds the index store to write"
     );
 }
+
+/// Falsification: replayable `falsifications/verbs.verification.a_verb_key_fits_its_array_and_spells_its_words.patch`
+/// For any verb and any option of up to one more than [`MAXIMUM_VERB_BYTES`] bytes, or no option,
+/// [`verb_key`] refuses exactly an empty verb, one longer than [`MAXIMUM_VERB_BYTES`] and one that
+/// holds a space. Otherwise it answers the verb, then a space and the option when the option is
+/// not empty and the three fit, and that key is at most [`MAXIMUM_VERB_BYTES`] bytes, sits at the
+/// start of `out`, and leaves every byte of `out` past it as it was.
+#[kani::proof]
+#[kani::unwind(19)]
+fn a_verb_key_fits_its_array_and_spells_its_words() {
+    const MOST: usize = MAXIMUM_VERB_BYTES + 1;
+    let verb_bytes: [u8; MOST] = kani::any();
+    let verb_length: usize = kani::any();
+    kani::assume(verb_length <= MOST);
+    let verb = &verb_bytes[..verb_length];
+    let option_bytes: [u8; MOST] = kani::any();
+    let option_length: Option<usize> = kani::any();
+    kani::assume(option_length.is_none_or(|l| l <= MOST));
+    let option = option_length.map(|l| &option_bytes[..l]);
+    let before: [u8; MAXIMUM_VERB_BYTES] = kani::any();
+    let mut out = before;
+
+    let key = verb_key(verb, option, &mut out).map(<[u8]>::len);
+
+    let refused = verb.is_empty() || verb.len() > MAXIMUM_VERB_BYTES || verb.contains(&b' ');
+    let Some(length) = key else {
+        assert!(refused);
+        return;
+    };
+    assert!(!refused);
+    assert!(length <= MAXIMUM_VERB_BYTES);
+    assert_eq!(out[..verb.len()], *verb);
+    match option.filter(|o| !o.is_empty() && verb.len() + 1 + o.len() <= MAXIMUM_VERB_BYTES) {
+        Some(o) => {
+            assert_eq!(length, verb.len() + 1 + o.len());
+            assert_eq!(out[verb.len()], b' ');
+            assert_eq!(out[verb.len() + 1..length], *o);
+        }
+        None => assert_eq!(length, verb.len()),
+    }
+    assert_eq!(out[length..], before[length..]);
+    kani::cover!(length == MAXIMUM_VERB_BYTES, "a key that fills the array");
+}

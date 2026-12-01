@@ -1,4 +1,5 @@
-//! **`grant_contract`: what a program declares it needs, and where it finds what it was given.**
+#![doc = include_str!("../README.md")]
+//! ## The items
 //!
 //! A program's [`Manifest`] says what it may be granted: an integer argument, memory, a file, a
 //! directory, its words, its streams, and the services it is endowed with rather than given on the
@@ -23,13 +24,12 @@ pub const VERSION: u32 = 1;
 /// program declares the pair of this id and [`VERSION`].
 pub const INTERFACE_ID: u64 = 17;
 
-#[cfg(doctest)]
-#[doc = include_str!("../README.md")]
-struct ReadmeExample;
-
 pub mod verbs;
 
+mod error;
 mod manifest;
+
+pub use error::{ManifestError, ShortOptionsError, UnknownAuthorityBitsError};
 
 pub use manifest::{
     CATALOG_SLOT, DIAGNOSTICS_SLOT, DOMAIN_SLOT, DirectoryGrantDeclaration, ENTROPY_SLOT,

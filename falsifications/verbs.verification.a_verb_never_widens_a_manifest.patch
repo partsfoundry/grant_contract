@@ -7,7 +7,7 @@ Expected to fail: the harness's `assert!(index_rank(n.indexes) <= index_rank(m.i
 diff --git a/src/verbs.rs b/src/verbs.rs
 --- a/src/verbs.rs
 +++ b/src/verbs.rs
-@@ -126,7 +126,7 @@
+@@ -274,7 +274,7 @@
              {
                  IndexStoreDeclaration::ReadWrite
              }
