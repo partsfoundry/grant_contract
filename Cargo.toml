@@ -6,9 +6,11 @@ rust-version = "1.88"
 description = "What a program declares it may be granted: manifest types, the capability slot numbers its spawner endows at, and the narrowing of a manifest by a command line's verb"
 license = "MIT OR Apache-2.0"
 repository = "https://github.com/partsfoundry/grant_contract"
+documentation = "https://docs.rs/grant_contract"
 readme = "README.md"
 keywords = ["no-std", "capability", "manifest"]
 categories = ["no-std", "embedded"]
+include = ["src/**/*.rs", "README.md", "CHANGELOG.md", "LICENSE-*"]
 publish = false     # stays false until the release that publishes this crate
 
 # What a program declares it needs and where it finds what it was given: the manifest types, the
@@ -32,4 +34,6 @@ doc_markdown = "warn"
 
 [dependencies]
 # The argument page, which the verb on a page is read from (`page_verb`, `delegated_identity`).
+# A publish resolves the version from crates.io alone, so this crate publishes after
+# program_argument_contract does.
 program_argument_contract = { version = "0.1.0", git = "https://github.com/partsfoundry/program_argument_contract", rev = "b097970b8650ca8a370018f18ce533c1f22db3e4" }

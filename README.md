@@ -52,7 +52,7 @@ let package_manager = Manifest {
     console_input: false,
     startup: StartupContract::Std,
 };
-assert!(package_manager.is_well_formed());
+assert_eq!(package_manager.check(), Ok(()));
 
 let verbs = [
     VerbGrant { verb: "list", authorities: ManifestAuthorities::CATALOG },
@@ -81,17 +81,40 @@ properties below. Each harness has a falsification patch under `falsifications/`
 that the harness must catch. Host tests cover the same rules by example.
 
 - An option set holds exactly the letters it receives, at most sixteen ASCII letters or digits
-  with none twice, and `ShortOptions::try_new` refuses any other input.
-- A manifest is well formed exactly when the option that widens its directory grant, if it names
-  one, is an option it declares.
+  with none twice, and `ShortOptions::try_new` refuses any other input with the first rule it
+  breaks.
+- `Manifest::check` refuses a manifest exactly when the option that widens its directory grant is
+  one it does not declare, or its memory grant's minimum exceeds its maximum, and names the first.
 - Narrowing a manifest by its verb never widens it: an authority survives only when the manifest
   declares it and the verb's entry grants it, the index store never rises, and nothing a verb
   cannot choose changes.
+- `verb_key` refuses exactly an empty verb, a verb longer than sixteen bytes and a verb holding a
+  space. Any key it answers is at most sixteen bytes, spells the verb and the option it was
+  given, and leaves the rest of its array as it was.
 
 The proofs need Kani 0.68.0, which `rustup` does not install: run
 `cargo install --locked kani-verifier --version 0.68.0`, then `cargo kani setup`, which downloads
-a model checker. After that, `cargo kani` runs all 3 harnesses, and `cargo kani --harness <name>`
+a model checker. After that, `cargo kani` runs all 4 harnesses, and `cargo kani --harness <name>`
 runs one. A test fails when that count and the source differ.
+
+A full run takes about eight minutes on one core of a recent desktop machine. The option-set
+harness takes about six of those, `a_verb_key_fits_its_array_and_spells_its_words` and
+`a_verb_never_widens_a_manifest` about half a minute each, and the manifest harness a few seconds.
+
+A passing run still prints lines that look like failures. Kani warns about an unstable
+`register_tool` feature and about unsupported constructs (`caller_location`, a foreign function)
+that no harness reaches. Its per-check report lists many checks as `UNREACHABLE`, and its solver
+log prints `aborting path on assume(false)`. None of these is a failure. The verdict is the last
+line, `Complete - 4 successfully verified harnesses, 0 failures, 4 total.`
+
+Each harness has a falsification patch in `falsifications/`: a deliberate defect that the harness
+must catch. To watch one fail, apply the patch, run its harness, then revert it:
+
+```sh
+git apply falsifications/verbs.verification.a_verb_never_widens_a_manifest.patch
+cargo kani --harness a_verb_never_widens_a_manifest   # expected to fail
+git apply -R falsifications/verbs.verification.a_verb_never_widens_a_manifest.patch
+```
 
 ## Building and testing
 

@@ -7,12 +7,12 @@ Expected to fail: the harness's `assert!(lawful)` on an accepted set.
 diff --git a/src/manifest.rs b/src/manifest.rs
 --- a/src/manifest.rs
 +++ b/src/manifest.rs
-@@ -122,7 +122,7 @@
-                 return None;
+@@ -150,7 +150,7 @@
+                 return Err(ShortOptionsError::NotALetterOrDigit { offset: i });
              }
              let mut j = 0;
 -            while j < i {
 +            while j + 1 < i {
                  if letters[j] == l {
-                     return None;
+                     return Err(ShortOptionsError::RepeatedLetter { offset: i });
                  }

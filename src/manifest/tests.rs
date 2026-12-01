@@ -4,17 +4,43 @@ use crate::*;
 
 // ---- survivor triage of the 2026-10-03 census ---------------------------------------------
 
-/// An option set is at most sixteen distinct letters or digits, and sixteen is allowed.
+/// An option set is at most sixteen distinct letters or digits, and sixteen is allowed. Each
+/// refusal names the rule, and the offset of the letter it is about.
 #[test]
 fn an_option_set_may_hold_exactly_its_maximum_and_no_repeat() {
     let sixteen = b"abcdefghijklmnop";
     assert_eq!(sixteen.len(), MAXIMUM_DECLARED_SHORT_OPTIONS);
-    assert!(ShortOptions::try_new(sixteen).is_some());
-    assert!(ShortOptions::try_new(b"abcdefghijklmnopq").is_none());
-    assert!(ShortOptions::try_new(b"aa").is_none());
-    assert!(ShortOptions::try_new(b"aba").is_none());
-    assert!(ShortOptions::try_new(b"ab").is_some());
-    assert!(ShortOptions::try_new(b"a-").is_none());
+    assert!(ShortOptions::try_new(sixteen).is_ok());
+    assert_eq!(
+        ShortOptions::try_new(b"abcdefghijklmnopq"),
+        Err(ShortOptionsError::TooManyLetters)
+    );
+    assert_eq!(
+        ShortOptions::try_new(b"aa"),
+        Err(ShortOptionsError::RepeatedLetter { offset: 1 })
+    );
+    assert_eq!(
+        ShortOptions::try_new(b"aba"),
+        Err(ShortOptionsError::RepeatedLetter { offset: 2 })
+    );
+    assert!(ShortOptions::try_new(b"ab").is_ok());
+    assert_eq!(
+        ShortOptions::try_new(b"a-"),
+        Err(ShortOptionsError::NotALetterOrDigit { offset: 1 })
+    );
+    // A byte that is no letter is reported before any repeat that follows it.
+    assert_eq!(
+        ShortOptions::try_new(b"a a"),
+        Err(ShortOptionsError::NotALetterOrDigit { offset: 1 })
+    );
+    assert_eq!(
+        ShortOptions::try_from(&b"rf"[..]),
+        ShortOptions::try_new(b"rf")
+    );
+    assert_eq!(
+        ShortOptions::try_from(&b"rr"[..]),
+        Err(ShortOptionsError::RepeatedLetter { offset: 1 })
+    );
 }
 
 fn a_manifest_with(directory: DirectoryGrantDeclaration, options: &[u8]) -> Manifest {
@@ -59,6 +85,10 @@ fn a_widening_option_must_be_one_the_manifest_declares() {
         assert!(a_manifest_with(widening(letter), b"rfi").is_well_formed());
     }
     assert!(!a_manifest_with(widening(b'x'), b"rfi").is_well_formed());
+    assert_eq!(
+        a_manifest_with(widening(b'x'), b"rfi").check(),
+        Err(ManifestError::UndeclaredSubtreeOption { letter: b'x' })
+    );
     assert!(!a_manifest_with(widening(b'r'), b"").is_well_formed());
     assert!(a_manifest_with(widening(b'r'), b"r").is_well_formed());
     let no_widening = DirectoryGrantDeclaration::Required {
@@ -66,6 +96,47 @@ fn a_widening_option_must_be_one_the_manifest_declares() {
     };
     assert!(a_manifest_with(no_widening, b"").is_well_formed());
     assert!(a_manifest_with(DirectoryGrantDeclaration::Forbidden, b"").is_well_formed());
+}
+
+/// **A memory grant's range must hold a budget**: equal ends are one budget and allowed, and a
+/// minimum above the maximum is refused. A broken widening option is reported first.
+#[test]
+fn a_memory_range_must_hold_a_budget() {
+    let with_memory = |minimum, maximum, directory| Manifest {
+        memory_grant: MemoryGrantDeclaration::Required { minimum, maximum },
+        ..a_manifest_with(directory, b"")
+    };
+    let forbidden = DirectoryGrantDeclaration::Forbidden;
+    assert_eq!(with_memory(4, 4, forbidden).check(), Ok(()));
+    assert_eq!(with_memory(1, 9, forbidden).check(), Ok(()));
+    assert_eq!(
+        with_memory(5, 4, forbidden).check(),
+        Err(ManifestError::MemoryMinimumAboveMaximum)
+    );
+    assert!(!with_memory(5, 4, forbidden).is_well_formed());
+    let undeclared = DirectoryGrantDeclaration::Required {
+        subtree_option: Some(b'r'),
+    };
+    assert_eq!(
+        with_memory(5, 4, undeclared).check(),
+        Err(ManifestError::UndeclaredSubtreeOption { letter: b'r' })
+    );
+}
+
+/// **A manifest hashes, so a caller can key a table by one**: two equal manifests hash alike,
+/// and so do their equal parts.
+#[test]
+fn equal_manifests_hash_alike() {
+    extern crate std;
+    use core::hash::BuildHasher;
+    let state = std::hash::RandomState::new();
+    let rm = a_manifest_with(DirectoryGrantDeclaration::Forbidden, b"rf");
+    let copy = rm;
+    assert_eq!(state.hash_one(rm), state.hash_one(copy));
+    assert_eq!(
+        state.hash_one(rm.short_options),
+        state.hash_one(ShortOptions::new(b"rf"))
+    );
 }
 
 /// **Only a stream of bytes has anything for `>` and `|` to substitute, and only a declared second

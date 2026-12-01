@@ -1,16 +1,30 @@
 //! **Authorities by verb**: a
 //! program's manifest narrowed by the word a line gives after its name, so one program holds, per
-//! line, only what that verb needs. `jig list` reads the catalog; `jig install` also holds the
-//! installer and the network. The spawner holds each program's table, and
-//! `capability_manifest_note`'s verb record is the same list as bytes.
+//! line, only what that verb needs. A package manager's `list` reads the catalog; its `install`
+//! also holds the installer and the network. The spawner holds each program's table, and a
+//! program that carries its manifest as bytes carries the same list as a verb record.
 
-use crate::{IndexStoreDeclaration, Manifest};
+use core::ops::{BitAnd, BitOr};
 
-/// **The authorities a verb table may hand out**, as bits. Each names one of [`Manifest`]'s fields the progenitor endows
-/// from the manifest rather than from the line: nothing a person designates, so a verb is the only
-/// thing on the line that can choose among them. A verb never widens: [`narrow_by_verb`] keeps a
-/// field only when the manifest declares it **and** the verb names it.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+use crate::{IndexStoreDeclaration, Manifest, UnknownAuthorityBitsError};
+
+/// **The authorities a verb table may hand out**, as bits. Each names one of [`Manifest`]'s fields
+/// the spawner endows from the manifest rather than from the line: nothing a person designates, so
+/// a verb is the only thing on the line that can choose among them. A verb never widens:
+/// [`narrow_by_verb`] keeps a field only when the manifest declares it **and** the verb names it.
+///
+/// The set operations are those of the `bitflags` crate, with the same names and meanings, and
+/// [`Default`] is the empty set.
+///
+/// ```
+/// use grant_contract::ManifestAuthorities;
+/// let install = ManifestAuthorities::CATALOG | ManifestAuthorities::NETWORK;
+/// let list = install.difference(ManifestAuthorities::NETWORK);
+/// assert_eq!(list, ManifestAuthorities::CATALOG);
+/// assert_eq!(install & list, list);
+/// assert!(ManifestAuthorities::default().is_empty());
+/// ```
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Hash)]
 pub struct ManifestAuthorities(u16);
 
 impl ManifestAuthorities {
@@ -30,22 +44,23 @@ impl ManifestAuthorities {
     pub const MACHINE: ManifestAuthorities = ManifestAuthorities(1 << 5);
     /// [`Manifest::share`].
     pub const SHARE: ManifestAuthorities = ManifestAuthorities(1 << 6);
-    /// [`Manifest::installer`].
+    /// [`Manifest::installer`], and with it [`Manifest::console_input`], which has no bit of its
+    /// own: a verb that names this keeps both, and a verb that does not keeps neither.
     pub const INSTALLER: ManifestAuthorities = ManifestAuthorities(1 << 7);
     /// [`Manifest::catalog`].
     pub const CATALOG: ManifestAuthorities = ManifestAuthorities(1 << 8);
     /// [`Manifest::indexes`], read only.
     pub const INDEXES: ManifestAuthorities = ManifestAuthorities(1 << 9);
-    /// [`Manifest::indexes`], read and written: `jig update`. Holds nothing without
+    /// [`Manifest::indexes`], read and written: a package manager's update. Holds nothing without
     /// [`ManifestAuthorities::INDEXES`].
     pub const INDEXES_WRITE: ManifestAuthorities = ManifestAuthorities(1 << 10);
     /// [`Manifest::activation_directory`]: `activation/`, read only, in place of the index store
-    /// (`jig list -u`).
+    /// (a package manager's list of available upgrades).
     pub const ACTIVATION: ManifestAuthorities = ManifestAuthorities(1 << 11);
     /// Every bit above, and no other.
     pub const ALL: ManifestAuthorities = ManifestAuthorities((1 << 12) - 1);
 
-    /// Both sets.
+    /// Every bit in either set.
     pub const fn union(self, other: ManifestAuthorities) -> ManifestAuthorities {
         ManifestAuthorities(self.0 | other.0)
     }
@@ -60,7 +75,30 @@ impl ManifestAuthorities {
         self.0
     }
 
+    /// Every bit in both sets: what [`narrow_by_verb`] keeps of a manifest's authorities.
+    pub const fn intersection(self, other: ManifestAuthorities) -> ManifestAuthorities {
+        ManifestAuthorities(self.0 & other.0)
+    }
+
+    /// Every bit of this set that is not in `other`.
+    pub const fn difference(self, other: ManifestAuthorities) -> ManifestAuthorities {
+        ManifestAuthorities(self.0 & !other.0)
+    }
+
+    /// Whether the set holds no bit.
+    pub const fn is_empty(self) -> bool {
+        self.0 == 0
+    }
+
     /// The set these bits name, or `None` if any bit names no authority.
+    /// Its `TryFrom<u16>` answers which bits instead.
+    ///
+    /// ```
+    /// use grant_contract::ManifestAuthorities;
+    /// let read = ManifestAuthorities::CATALOG.union(ManifestAuthorities::INDEXES);
+    /// assert_eq!(ManifestAuthorities::from_bits(read.bits()), Some(read));
+    /// assert_eq!(ManifestAuthorities::from_bits(1 << 12), None);
+    /// ```
     pub const fn from_bits(bits: u16) -> Option<ManifestAuthorities> {
         if bits & !ManifestAuthorities::ALL.0 == 0 {
             Some(ManifestAuthorities(bits))
@@ -68,13 +106,105 @@ impl ManifestAuthorities {
             None
         }
     }
+
+    /// **Each authority in the set, with its constant's name**, lowest bit first.
+    ///
+    /// **Provisional name**, after the `bitflags` crate's method of the same name and meaning.
+    ///
+    /// ```
+    /// use grant_contract::ManifestAuthorities;
+    /// let install = ManifestAuthorities::CATALOG | ManifestAuthorities::NETWORK;
+    /// let mut names = install.iter_names();
+    /// assert_eq!(names.next(), Some(("NETWORK", ManifestAuthorities::NETWORK)));
+    /// assert_eq!(names.next(), Some(("CATALOG", ManifestAuthorities::CATALOG)));
+    /// assert_eq!(names.next(), None);
+    /// ```
+    pub fn iter_names(self) -> impl Iterator<Item = (&'static str, ManifestAuthorities)> {
+        NAMED_AUTHORITIES
+            .iter()
+            .copied()
+            .filter(move |&(_, one)| self.contains(one))
+    }
+
+    /// **The one authority a constant's name spells**, such as `"NETWORK"`, or `None` for any
+    /// other string. `NONE` and `ALL` name sets, not one authority, and answer `None`.
+    ///
+    /// **Provisional name**, after the `bitflags` crate's method of the same name and meaning.
+    ///
+    /// ```
+    /// use grant_contract::ManifestAuthorities;
+    /// assert_eq!(ManifestAuthorities::from_name("SHARE"), Some(ManifestAuthorities::SHARE));
+    /// assert_eq!(ManifestAuthorities::from_name("share"), None);
+    /// ```
+    pub fn from_name(name: &str) -> Option<ManifestAuthorities> {
+        NAMED_AUTHORITIES
+            .iter()
+            .find(|&&(n, _)| n == name)
+            .map(|&(_, one)| one)
+    }
 }
 
-/// **One verb and what it is granted**: `jig list` reads the catalog and
-/// nothing else; `jig install` also holds the installer and the network. A list of these pairs is
-/// the whole of a verb table, in the spawner's row for a program or in its note (`capability_manifest_note`'s
-/// verb record, which is the same list as bytes).
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+/// Each single authority and its constant's name, lowest bit first.
+const NAMED_AUTHORITIES: [(&str, ManifestAuthorities); 12] = [
+    ("CLOCK", ManifestAuthorities::CLOCK),
+    ("CONFIGURATION", ManifestAuthorities::CONFIGURATION),
+    ("ENTROPY", ManifestAuthorities::ENTROPY),
+    ("NETWORK", ManifestAuthorities::NETWORK),
+    ("DOMAIN", ManifestAuthorities::DOMAIN),
+    ("MACHINE", ManifestAuthorities::MACHINE),
+    ("SHARE", ManifestAuthorities::SHARE),
+    ("INSTALLER", ManifestAuthorities::INSTALLER),
+    ("CATALOG", ManifestAuthorities::CATALOG),
+    ("INDEXES", ManifestAuthorities::INDEXES),
+    ("INDEXES_WRITE", ManifestAuthorities::INDEXES_WRITE),
+    ("ACTIVATION", ManifestAuthorities::ACTIVATION),
+];
+
+impl Default for ManifestAuthorities {
+    /// [`ManifestAuthorities::NONE`].
+    fn default() -> Self {
+        ManifestAuthorities::NONE
+    }
+}
+
+impl BitOr for ManifestAuthorities {
+    type Output = ManifestAuthorities;
+
+    /// [`ManifestAuthorities::union`].
+    fn bitor(self, other: ManifestAuthorities) -> ManifestAuthorities {
+        self.union(other)
+    }
+}
+
+impl BitAnd for ManifestAuthorities {
+    type Output = ManifestAuthorities;
+
+    /// [`ManifestAuthorities::intersection`].
+    fn bitand(self, other: ManifestAuthorities) -> ManifestAuthorities {
+        self.intersection(other)
+    }
+}
+
+impl TryFrom<u16> for ManifestAuthorities {
+    type Error = UnknownAuthorityBitsError;
+
+    /// The set `bits` names.
+    ///
+    /// # Errors
+    ///
+    /// [`UnknownAuthorityBitsError`] when any bit names no authority; it carries those bits.
+    fn try_from(bits: u16) -> Result<Self, Self::Error> {
+        ManifestAuthorities::from_bits(bits).ok_or(UnknownAuthorityBitsError {
+            unknown: bits & !ManifestAuthorities::ALL.0,
+        })
+    }
+}
+
+/// **One verb and what it is granted**: a package manager's `list` reads the catalog and nothing
+/// else; its `install` also holds the installer and the network. A list of these pairs is the
+/// whole of a verb table, in the spawner's row for a program or in the manifest a program carries
+/// as bytes, whose verb record is the same list.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Hash)]
 pub struct VerbGrant {
     /// The word, as typed after the program's name, or that word, one space and the word after
     /// it, for a verb whose option changes what it holds (`list -u`). At most [`MAXIMUM_VERB_BYTES`]
@@ -84,7 +214,8 @@ pub struct VerbGrant {
     pub authorities: ManifestAuthorities,
 }
 
-/// The longest verb a verb table may hold, in bytes: `capability_manifest_note`'s record gives each sixteen.
+/// The longest verb a verb table may hold, in bytes: a verb record a program carries gives each
+/// sixteen.
 pub const MAXIMUM_VERB_BYTES: usize = 16;
 
 /// **A manifest narrowed by the verb a line used**, so one program can serve every verb: with an empty
@@ -92,9 +223,26 @@ pub const MAXIMUM_VERB_BYTES: usize = 16;
 /// when the manifest declares it and the verb's entry names it. A `verb` not in the table, or none,
 /// keeps none of them: the program runs holding only what no verb chooses, and says what it takes.
 ///
-/// So `jig list` cannot reach the installer or the network, just as `watch` holds exactly what
-/// `ps` holds when they are two programs. The shell calls this to plan and preview,
-/// and the progenitor to endow, each with the word it read from the same argv, so they agree.
+/// So a package manager's `list` cannot reach the installer or the network, just as `watch` holds
+/// exactly what `ps` holds when they are two programs. The shell calls this to plan and preview,
+/// and the spawner to endow, each with the word it read from the same argv, so they agree.
+///
+/// Two fields follow a bit that is not their own:
+///
+/// - [`Manifest::console_input`] is kept exactly when [`ManifestAuthorities::INSTALLER`] is, since
+///   the owner's yes to an install is the one thing read through it;
+/// - [`Manifest::indexes`] is kept read and written only under both
+///   [`ManifestAuthorities::INDEXES`] and [`ManifestAuthorities::INDEXES_WRITE`], read only under
+///   [`ManifestAuthorities::INDEXES`], and not at all otherwise.
+///
+/// **What a verb cannot take away.** These fields have no bit, so the narrowed manifest keeps them
+/// as declared under every verb, under a word that is no verb, and under no word at all:
+/// [`reports`](Manifest::reports), [`interruptible`](Manifest::interruptible),
+/// [`reboot`](Manifest::reboot), [`sync`](Manifest::sync),
+/// [`program_argument`](Manifest::program_argument), [`memory_grant`](Manifest::memory_grant),
+/// [`file`](Manifest::file), [`directory`](Manifest::directory),
+/// [`short_options`](Manifest::short_options), [`output`](Manifest::output),
+/// [`input`](Manifest::input) and [`startup`](Manifest::startup).
 pub fn narrow_by_verb(m: &Manifest, verbs: &[VerbGrant], verb: Option<&[u8]>) -> Manifest {
     if verbs.is_empty() {
         return *m;
@@ -142,6 +290,14 @@ pub fn narrow_by_verb(m: &Manifest, verbs: &[VerbGrant], verb: Option<&[u8]>) ->
 /// key a verb with an option has (`list -u`). `None` for an empty verb, one longer than
 /// [`MAXIMUM_VERB_BYTES`], or one that holds a space itself. [`page_verb`] reads its two words off an
 /// argument page, and a planner that reads them off a command line calls this with the same two.
+///
+/// ```
+/// use grant_contract::{MAXIMUM_VERB_BYTES, verb_key};
+/// let mut out = [0u8; MAXIMUM_VERB_BYTES];
+/// assert_eq!(verb_key(b"list", Some(b"-u"), &mut out), Some(&b"list -u"[..]));
+/// assert_eq!(verb_key(b"list", None, &mut out), Some(&b"list"[..]));
+/// assert_eq!(verb_key(b"two words", None, &mut out), None);
+/// ```
 pub fn verb_key<'o>(
     verb: &[u8],
     option: Option<&[u8]>,
@@ -214,9 +370,23 @@ fn is_one_component_name(name: &[u8]) -> bool {
 }
 
 /// **The verb on an argument page**: its `argv[1]`, and `argv[2]` after a space when both fit,
-/// as the program will read them. `grant_plan::line_verb`'s reading of the page `grant_plan::write_argument_page`
-/// assembled from the line, which is what the progenitor holds; `None` for a page that does not
-/// parse, has one word, or whose second is longer than [`MAXIMUM_VERB_BYTES`] or holds a space.
+/// as the program will read them. A planner that assembles the page from a line reads the verb off
+/// the same page, which is what the spawner holds; `None` for a page that does not parse, has one
+/// word, or whose second is longer than [`MAXIMUM_VERB_BYTES`] or holds a space.
+///
+/// ```
+/// use grant_contract::{MAXIMUM_VERB_BYTES, page_verb};
+/// use program_argument_contract::{PAGE_BYTES, PageBuilder};
+/// let mut page = [0u8; PAGE_BYTES];
+/// let mut builder = PageBuilder::new(&mut page).map_err(|_| "the page is the wrong length")?;
+/// for word in ["packages", "list", "-u"] {
+///     builder.push(word.as_bytes()).map_err(|_| "the page is full")?;
+/// }
+/// builder.finish();
+/// let mut out = [0u8; MAXIMUM_VERB_BYTES];
+/// assert_eq!(page_verb(&page, &mut out), Some(&b"list -u"[..]));
+/// # Ok::<(), &str>(())
+/// ```
 pub fn page_verb<'o>(page: &[u8], out: &'o mut [u8; MAXIMUM_VERB_BYTES]) -> Option<&'o [u8]> {
     let arguments = program_argument_contract::ArgumentPage::parse(page);
     let mut words = arguments.iter().skip(1);
@@ -504,6 +674,67 @@ mod tests {
         assert_eq!(ManifestAuthorities::from_bits(1 << 12), None);
         assert_eq!(ManifestAuthorities::from_bits(1 << 12 | 1), None);
         assert_eq!(ManifestAuthorities::from_bits(u16::MAX), None);
+    }
+
+    /// **`TryFrom<u16>` answers what `from_bits` answers, and names the bits it refused.**
+    #[test]
+    fn try_from_names_the_bits_that_name_no_authority() {
+        for bits in [0, 1, 0x0fff, 0x1000, 0x1001, 0x8000, u16::MAX] {
+            let tried = ManifestAuthorities::try_from(bits);
+            assert_eq!(
+                tried.ok(),
+                ManifestAuthorities::from_bits(bits),
+                "bits {bits:#x}"
+            );
+            if let Err(refused) = tried {
+                assert_eq!(refused.unknown_bits(), bits & 0xf000);
+            }
+        }
+    }
+
+    /// **The set operations agree with the bit operations on every pair of known sets**, and the
+    /// operators are the methods.
+    #[test]
+    fn the_set_operations_are_the_bit_operations() {
+        let sets = [0u16, 1, 0x0003, 0x0a50, 0x0fff, 0x0800];
+        for a in sets {
+            for b in sets {
+                let (x, y) = (ManifestAuthorities(a), ManifestAuthorities(b));
+                assert_eq!(x.intersection(y).bits(), a & b);
+                assert_eq!(x.difference(y).bits(), a & !b);
+                assert_eq!(x | y, x.union(y));
+                assert_eq!(x & y, x.intersection(y));
+            }
+            assert_eq!(ManifestAuthorities(a).is_empty(), a == 0);
+        }
+        assert_eq!(ManifestAuthorities::default(), ManifestAuthorities::NONE);
+    }
+
+    /// **Each of the twelve authorities has its constant's name, in bit order**, a name reads
+    /// back as its one authority, and the set names of `NONE` and `ALL` read as nothing.
+    #[test]
+    fn each_authority_reads_back_by_its_name() {
+        let mut bit = 0;
+        for (name, one) in ManifestAuthorities::ALL.iter_names() {
+            assert_eq!(one.bits(), 1 << bit, "{name}");
+            assert_eq!(ManifestAuthorities::from_name(name), Some(one));
+            bit += 1;
+        }
+        assert_eq!(bit, 12);
+        assert_eq!(ManifestAuthorities::NONE.iter_names().count(), 0);
+        let some = ManifestAuthorities::CLOCK | ManifestAuthorities::ACTIVATION;
+        assert!(
+            some.iter_names()
+                .map(|(name, _)| name)
+                .eq(["CLOCK", "ACTIVATION"])
+        );
+        assert_eq!(
+            ManifestAuthorities::from_name("INDEXES_WRITE"),
+            Some(ManifestAuthorities::INDEXES_WRITE)
+        );
+        for not_one in ["NONE", "ALL", "clock", "", "CLOCK "] {
+            assert_eq!(ManifestAuthorities::from_name(not_one), None, "{not_one:?}");
+        }
     }
 
     /// **A two-word line that is no verb falls back to its first word.** `list -u` is in the

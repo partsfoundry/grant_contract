@@ -1,12 +1,15 @@
 //! Machine-checked proofs, with Kani, of what makes a manifest well formed: an option set is the
-//! letters it was given or nothing, and a widening option is always one the manifest declares.
+//! letters it was given or the first rule they break, and a manifest is refused for exactly the
+//! first rule it breaks.
 
 use super::*;
 
 /// Falsification: replayable `falsifications/manifest.verification.an_option_set_is_its_letters_or_nothing.patch`
 /// For any letters up to one more than [`MAXIMUM_DECLARED_SHORT_OPTIONS`], [`ShortOptions::try_new`]
 /// answers a set exactly when there are at most that many, each an ASCII letter or digit and none
-/// twice, and the set it answers holds those letters in the order given.
+/// twice, and the set it answers holds those letters in the order given. Otherwise it answers the
+/// first rule broken: too many letters, else the first offset that holds a byte that is no letter
+/// or a letter an earlier offset holds.
 #[kani::proof]
 #[kani::unwind(18)]
 fn an_option_set_is_its_letters_or_nothing() {
@@ -15,16 +18,25 @@ fn an_option_set_is_its_letters_or_nothing() {
     let length: usize = kani::any();
     kani::assume(length <= MOST);
     let letters = &bytes[..length];
-    let mut lawful = length <= MAXIMUM_DECLARED_SHORT_OPTIONS;
-    for (i, l) in letters.iter().enumerate() {
-        lawful &= l.is_ascii_alphanumeric() && !letters[..i].contains(l);
+    let mut expected = Ok(());
+    if length > MAXIMUM_DECLARED_SHORT_OPTIONS {
+        expected = Err(ShortOptionsError::TooManyLetters);
+    } else {
+        for (i, l) in letters.iter().enumerate().rev() {
+            if !l.is_ascii_alphanumeric() {
+                expected = Err(ShortOptionsError::NotALetterOrDigit { offset: i });
+            } else if letters[..i].contains(l) {
+                expected = Err(ShortOptionsError::RepeatedLetter { offset: i });
+            }
+        }
     }
+    let lawful = expected.is_ok();
     match ShortOptions::try_new(letters) {
-        Some(options) => {
+        Ok(options) => {
             assert!(lawful);
             assert_eq!(options.letters(), letters);
         }
-        None => assert!(!lawful),
+        Err(refused) => assert_eq!(Err(refused), expected),
     }
     kani::cover!(
         lawful && length == MAXIMUM_DECLARED_SHORT_OPTIONS,
@@ -32,18 +44,28 @@ fn an_option_set_is_its_letters_or_nothing() {
     );
 }
 
-/// Falsification: replayable `falsifications/manifest.verification.a_manifest_is_well_formed_exactly_when_its_widening_option_is_declared.patch`
-/// For any directory declaration and any set of up to three option letters,
-/// [`Manifest::is_well_formed`] answers true exactly when the directory grant names no widening
-/// option or names one the manifest declares, wherever in the set that letter sits.
+/// Falsification: replayable `falsifications/manifest.verification.a_manifest_is_refused_for_exactly_the_first_rule_it_breaks.patch`
+/// For any directory declaration, any memory declaration and any set of up to three option
+/// letters, [`Manifest::check`] refuses the manifest exactly when the directory grant names a
+/// widening option the manifest does not declare, wherever in the set that letter sits, or the
+/// memory grant's minimum exceeds its maximum; it names the first of the two, and
+/// [`Manifest::is_well_formed`] answers whether it refused nothing.
 #[kani::proof]
 #[kani::unwind(5)]
-fn a_manifest_is_well_formed_exactly_when_its_widening_option_is_declared() {
+fn a_manifest_is_refused_for_exactly_the_first_rule_it_breaks() {
     let bytes: [u8; 3] = kani::any();
     let length: usize = kani::any();
     kani::assume(length <= 3);
-    let Some(short_options) = ShortOptions::try_new(&bytes[..length]) else {
+    let Ok(short_options) = ShortOptions::try_new(&bytes[..length]) else {
         return;
+    };
+    let memory_grant = if kani::any() {
+        MemoryGrantDeclaration::Required {
+            minimum: kani::any(),
+            maximum: kani::any(),
+        }
+    } else {
+        MemoryGrantDeclaration::Forbidden
     };
     let option: Option<u8> = kani::any();
     let directory = if kani::any() {
@@ -55,7 +77,7 @@ fn a_manifest_is_well_formed_exactly_when_its_widening_option_is_declared() {
     };
     let m = Manifest {
         program_argument: ProgramArgumentDeclaration::Forbidden,
-        memory_grant: MemoryGrantDeclaration::Forbidden,
+        memory_grant,
         file: FileGrantDeclaration::Forbidden,
         directory,
         short_options,
@@ -79,15 +101,29 @@ fn a_manifest_is_well_formed_exactly_when_its_widening_option_is_declared() {
         console_input: false,
         startup: StartupContract::Native,
     };
-    let declared = match directory {
+    let undeclared = match directory {
         DirectoryGrantDeclaration::Required {
             subtree_option: Some(letter),
-        } => short_options.letters().contains(&letter),
-        _ => true,
+        } if !short_options.letters().contains(&letter) => Some(letter),
+        _ => None,
     };
-    assert_eq!(m.is_well_formed(), declared);
+    let empty_range = matches!(
+        memory_grant,
+        MemoryGrantDeclaration::Required { minimum, maximum } if minimum > maximum
+    );
+    let expected = match (undeclared, empty_range) {
+        (Some(letter), _) => Err(ManifestError::UndeclaredSubtreeOption { letter }),
+        (None, true) => Err(ManifestError::MemoryMinimumAboveMaximum),
+        (None, false) => Ok(()),
+    };
+    assert_eq!(m.check(), expected);
+    assert_eq!(m.is_well_formed(), expected.is_ok());
     kani::cover!(
-        declared && length == 3 && option == Some(bytes[2]),
+        expected.is_ok() && length == 3 && option == Some(bytes[2]),
         "the widening option is the last letter"
+    );
+    kani::cover!(
+        undeclared.is_some() && empty_range,
+        "both rules broken, the widening option reported"
     );
 }
