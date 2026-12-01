@@ -6,9 +6,18 @@ sentence beside it.
 ## Unreleased
 
 - First version.
-- An approval name is now refused when it holds a slash, a NUL (null) byte, or is `.` or `..`.
-  `delegated_identity` answers `None` for such a name. It already did so for an empty name, a name
-  with a space and a name longer than thirty-two bytes.
+- A verb is a `Verb`, held inline and checked by `Verb::try_new` and the `const` `Verb::new`,
+  where it was a `&'static str`. `Manifest::check` and `Manifest::is_well_formed` take the verb
+  table and refuse a repeated verb, an index write without the read, and an authority the
+  manifest does not declare.
+- `narrow_by_verb` keeps no verb-chosen field for an empty table, where it returned the manifest
+  whole, so a damaged or missing table grants nothing.
+- `OutputDeclaration::BytesAndDiagnostics` carries no slot: the stream always lands in
+  `DIAGNOSTICS_SLOT`, and `diagnostics_slot` is a `const fn` answering it.
+- The `verbs` module is private; each item has one path, at the crate root.
+- `delegated_identity` is gone: it read an installer's protocol, not a grant declaration.
+- The memory range is `minimum_pages` and `maximum_pages`, and `Manifest` fields `machine`,
+  `share` and `indexes` are `machine_statistics`, `job_budget` and `index_store`.
 - `ShortOptions::try_new` answers a `Result` whose `ShortOptionsError` names the rule the letters
   break and the offset of the letter, where it answered `None`. A new `Manifest::check` answers
   a `ManifestError` naming the rule a manifest breaks, and `Manifest::is_well_formed` answers

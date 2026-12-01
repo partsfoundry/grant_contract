@@ -61,8 +61,8 @@ fn a_manifest_is_refused_for_exactly_the_first_rule_it_breaks() {
     };
     let memory_grant = if kani::any() {
         MemoryGrantDeclaration::Required {
-            minimum: kani::any(),
-            maximum: kani::any(),
+            minimum_pages: kani::any(),
+            maximum_pages: kani::any(),
         }
     } else {
         MemoryGrantDeclaration::Forbidden
@@ -90,13 +90,13 @@ fn a_manifest_is_refused_for_exactly_the_first_rule_it_breaks() {
         configuration: false,
         entropy: false,
         network: false,
-        machine: false,
-        share: false,
+        machine_statistics: false,
+        job_budget: false,
         reboot: false,
         sync: false,
         installer: false,
         catalog: false,
-        indexes: IndexStoreDeclaration::Forbidden,
+        index_store: IndexStoreDeclaration::Forbidden,
         activation_directory: false,
         console_input: false,
         startup: StartupContract::Native,
@@ -109,15 +109,15 @@ fn a_manifest_is_refused_for_exactly_the_first_rule_it_breaks() {
     };
     let empty_range = matches!(
         memory_grant,
-        MemoryGrantDeclaration::Required { minimum, maximum } if minimum > maximum
+        MemoryGrantDeclaration::Required { minimum_pages, maximum_pages } if minimum_pages > maximum_pages
     );
     let expected = match (undeclared, empty_range) {
         (Some(letter), _) => Err(ManifestError::UndeclaredSubtreeOption { letter }),
         (None, true) => Err(ManifestError::MemoryMinimumAboveMaximum),
         (None, false) => Ok(()),
     };
-    assert_eq!(m.check(), expected);
-    assert_eq!(m.is_well_formed(), expected.is_ok());
+    assert_eq!(m.check(&[]), expected);
+    assert_eq!(m.is_well_formed(&[]), expected.is_ok());
     kani::cover!(
         expected.is_ok() && length == 3 && option == Some(bytes[2]),
         "the widening option is the last letter"

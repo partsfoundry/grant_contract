@@ -2,12 +2,12 @@ Falsifies `grant_contract::verbs::verification::a_verb_never_widens_a_manifest`.
 
 The defect: a manifest that forbids the index store is handed read access to it whenever the verb's entry grants indexes.
 
-Expected to fail: the harness's `assert!(index_rank(n.indexes) <= index_rank(m.indexes))`.
+Expected to fail: the harness's `assert!(index_rank(n.index_store) <= index_rank(m.index_store))`.
 
 diff --git a/src/verbs.rs b/src/verbs.rs
 --- a/src/verbs.rs
 +++ b/src/verbs.rs
-@@ -274,7 +274,7 @@
+@@ -427,7 +427,7 @@
              {
                  IndexStoreDeclaration::ReadWrite
              }

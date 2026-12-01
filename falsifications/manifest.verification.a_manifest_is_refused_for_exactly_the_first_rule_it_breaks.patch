@@ -2,12 +2,12 @@ Falsifies `grant_contract::manifest::verification::a_manifest_is_refused_for_exa
 
 The defect: an option set answers that it holds every letter, so a directory grant that names a widening option the manifest never declares is still accepted.
 
-Expected to fail: the harness's `assert_eq!(m.check(), expected)`.
+Expected to fail: the harness's `assert_eq!(m.check(&[]), expected)`.
 
 diff --git a/src/manifest.rs b/src/manifest.rs
 --- a/src/manifest.rs
 +++ b/src/manifest.rs
-@@ -200,7 +200,7 @@
+@@ -205,7 +205,7 @@
              }
              i += 1;
          }

@@ -41,34 +41,38 @@ let package_manager = Manifest {
     configuration: false,
     entropy: false,
     network: true,
-    machine: false,
-    share: false,
+    machine_statistics: false,
+    job_budget: false,
     reboot: false,
     sync: false,
     installer: false,
     catalog: true,
-    indexes: IndexStoreDeclaration::Forbidden,
+    index_store: IndexStoreDeclaration::Forbidden,
     activation_directory: false,
     console_input: false,
     startup: StartupContract::Std,
 };
-assert_eq!(package_manager.check(), Ok(()));
-
 let verbs = [
-    VerbGrant { verb: "list", authorities: ManifestAuthorities::CATALOG },
+    VerbGrant { verb: Verb::new(b"list"), authorities: ManifestAuthorities::CATALOG },
     VerbGrant {
-        verb: "install",
+        verb: Verb::new(b"install"),
         authorities: ManifestAuthorities::CATALOG.union(ManifestAuthorities::NETWORK),
     },
 ];
+// The manifest agrees with itself, and the table names only what the manifest declares.
+assert_eq!(package_manager.check(&verbs), Ok(()));
+
 let list = narrow_by_verb(&package_manager, &verbs, Some(b"list"));
 assert!(list.catalog && !list.network);
 let install = narrow_by_verb(&package_manager, &verbs, Some(b"install"));
 assert!(install.catalog && install.network);
 
-// A word that is no verb in the table keeps none of the verb-chosen fields.
+// A word that is no verb in the table keeps none of the verb-chosen fields, and neither does an
+// empty table.
 let unknown = narrow_by_verb(&package_manager, &verbs, Some(b"remove"));
 assert!(!unknown.catalog && !unknown.network);
+let no_table = narrow_by_verb(&package_manager, &[], Some(b"install"));
+assert!(!no_table.catalog && !no_table.network);
 
 // The program finds its network client at the slot its spawner placed it in.
 assert_eq!(NETWORK_SLOT, 10);
@@ -85,27 +89,32 @@ that the harness must catch. Host tests cover the same rules by example.
   breaks.
 - `Manifest::check` refuses a manifest exactly when the option that widens its directory grant is
   one it does not declare, or its memory grant's minimum exceeds its maximum, and names the first.
-- Narrowing a manifest by its verb never widens it: an authority survives only when the manifest
-  declares it and the verb's entry grants it, the index store never rises, and nothing a verb
-  cannot choose changes.
+- `Verb::try_new` accepts exactly one or two words of at most sixteen bytes in all, one space
+  between, and an accepted verb spells its input.
+- `Manifest::check` refuses a verb table exactly when an entry repeats a verb, writes the index
+  store without reading it, or names an authority the manifest does not declare, and names the
+  first entry and rule.
+- Narrowing a manifest by its verb never widens it. An authority survives only when the manifest
+  declares it and the verb's entry grants it, and an empty table keeps none. The index store
+  never rises, and nothing a verb cannot choose changes.
 - `verb_key` refuses exactly an empty verb, a verb longer than sixteen bytes and a verb holding a
   space. Any key it answers is at most sixteen bytes, spells the verb and the option it was
   given, and leaves the rest of its array as it was.
 
 The proofs need Kani 0.68.0, which `rustup` does not install: run
 `cargo install --locked kani-verifier --version 0.68.0`, then `cargo kani setup`, which downloads
-a model checker. After that, `cargo kani` runs all 4 harnesses, and `cargo kani --harness <name>`
+a model checker. After that, `cargo kani` runs all 6 harnesses, and `cargo kani --harness <name>`
 runs one. A test fails when that count and the source differ.
 
 A full run takes about eight minutes on one core of a recent desktop machine. The option-set
-harness takes about six of those, `a_verb_key_fits_its_array_and_spells_its_words` and
-`a_verb_never_widens_a_manifest` about half a minute each, and the manifest harness a few seconds.
+harness takes about six of those. The two verb-table harnesses and the verb-key harness take
+under half a minute each, and the manifest and single-verb harnesses a few seconds each.
 
 A passing run still prints lines that look like failures. Kani warns about an unstable
 `register_tool` feature and about unsupported constructs (`caller_location`, a foreign function)
 that no harness reaches. Its per-check report lists many checks as `UNREACHABLE`, and its solver
 log prints `aborting path on assume(false)`. None of these is a failure. The verdict is the last
-line, `Complete - 4 successfully verified harnesses, 0 failures, 4 total.`
+line, `Complete - 6 successfully verified harnesses, 0 failures, 6 total.`
 
 Each harness has a falsification patch in `falsifications/`: a deliberate defect that the harness
 must catch. To watch one fail, apply the patch, run its harness, then revert it:

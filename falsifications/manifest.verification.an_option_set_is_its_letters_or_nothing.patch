@@ -7,7 +7,7 @@ Expected to fail: the harness's `assert!(lawful)` on an accepted set.
 diff --git a/src/manifest.rs b/src/manifest.rs
 --- a/src/manifest.rs
 +++ b/src/manifest.rs
-@@ -150,7 +150,7 @@
+@@ -155,7 +155,7 @@
                  return Err(ShortOptionsError::NotALetterOrDigit { offset: i });
              }
              let mut j = 0;

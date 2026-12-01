@@ -1,9 +1,11 @@
-//! Machine-checked proofs, with Kani, that narrowing a manifest by its verb never widens it.
+//! Machine-checked proofs, with Kani, that a verb is checked, that a verb table is checked against
+//! its manifest, and that narrowing a manifest by its verb never widens it.
 
 use super::*;
 use crate::{
-    DirectoryGrantDeclaration, FileGrantDeclaration, InputDeclaration, MemoryGrantDeclaration,
-    OutputDeclaration, ProgramArgumentDeclaration, ShortOptions, StartupContract,
+    DirectoryGrantDeclaration, FileGrantDeclaration, InputDeclaration, ManifestError,
+    MemoryGrantDeclaration, OutputDeclaration, ProgramArgumentDeclaration, ShortOptions,
+    StartupContract,
 };
 
 /// Any index store declaration.
@@ -87,13 +89,13 @@ fn any_manifest() -> Manifest {
         configuration: kani::any(),
         entropy: kani::any(),
         network: kani::any(),
-        machine: kani::any(),
-        share: kani::any(),
+        machine_statistics: kani::any(),
+        job_budget: kani::any(),
         reboot: kani::any(),
         sync: kani::any(),
         installer: kani::any(),
         catalog: kani::any(),
-        indexes: any_index_store(),
+        index_store: any_index_store(),
         activation_directory: kani::any(),
         console_input: kani::any(),
         startup: StartupContract::Std,
@@ -105,18 +107,18 @@ fn any_manifest() -> Manifest {
 /// option) granting anything, and any line verb of up to seven bytes or none,
 /// [`narrow_by_verb`] keeps each authority only when the manifest declares it and the verb's
 /// entry names it, never holds more of the index store than the manifest declares, and changes no
-/// field a verb cannot choose. An empty table returns the manifest as it is.
+/// field a verb cannot choose. An empty table keeps no authority, as a table without the verb does.
 #[kani::proof]
 #[kani::unwind(18)]
 fn a_verb_never_widens_a_manifest() {
     let m = any_manifest();
     let table = [
         VerbGrant {
-            verb: "list",
+            verb: Verb::new(b"list"),
             authorities: any_authorities(),
         },
         VerbGrant {
-            verb: "list -u",
+            verb: Verb::new(b"list -u"),
             authorities: any_authorities(),
         },
     ];
@@ -128,17 +130,13 @@ fn a_verb_never_widens_a_manifest() {
     kani::assume(length.is_none_or(|l| l <= bytes.len()));
 
     let n = narrowed(&m, &table, entries, &bytes, length);
-    if entries == 0 {
-        assert_eq!(n, m);
-        return;
-    }
     // What the verb's entry grants: the whole verb first, then its first word alone.
     let is = |want: &[u8]| length == Some(want.len()) && bytes[..want.len()] == *want;
     let first_word_is_list =
         length.is_some_and(|l| l >= 4 && bytes[..4] == *b"list" && (l == 4 || bytes[4] == b' '));
     let g = if entries == 2 && is(b"list -u") {
         table[1].authorities
-    } else if first_word_is_list {
+    } else if entries >= 1 && first_word_is_list {
         table[0].authorities
     } else {
         ManifestAuthorities::NONE
@@ -153,8 +151,12 @@ fn a_verb_never_widens_a_manifest() {
         (n.entropy, m.entropy, ManifestAuthorities::ENTROPY),
         (n.network, m.network, ManifestAuthorities::NETWORK),
         (n.domain, m.domain, ManifestAuthorities::DOMAIN),
-        (n.machine, m.machine, ManifestAuthorities::MACHINE),
-        (n.share, m.share, ManifestAuthorities::SHARE),
+        (
+            n.machine_statistics,
+            m.machine_statistics,
+            ManifestAuthorities::MACHINE,
+        ),
+        (n.job_budget, m.job_budget, ManifestAuthorities::SHARE),
         (n.installer, m.installer, ManifestAuthorities::INSTALLER),
         (n.catalog, m.catalog, ManifestAuthorities::CATALOG),
         (
@@ -170,11 +172,11 @@ fn a_verb_never_widens_a_manifest() {
     ] {
         assert_eq!(kept, declared && g.contains(bit));
     }
-    assert!(index_rank(n.indexes) <= index_rank(m.indexes));
-    if n.indexes != IndexStoreDeclaration::Forbidden {
+    assert!(index_rank(n.index_store) <= index_rank(m.index_store));
+    if n.index_store != IndexStoreDeclaration::Forbidden {
         assert!(g.contains(ManifestAuthorities::INDEXES));
     }
-    if n.indexes == IndexStoreDeclaration::ReadWrite {
+    if n.index_store == IndexStoreDeclaration::ReadWrite {
         assert!(g.contains(ManifestAuthorities::INDEXES_WRITE));
     }
     assert_eq!(
@@ -190,7 +192,7 @@ fn a_verb_never_widens_a_manifest() {
         (m.short_options, m.output, m.input, m.startup)
     );
     kani::cover!(
-        entries == 2 && is(b"list -u") && n.indexes == IndexStoreDeclaration::ReadWrite,
+        entries == 2 && is(b"list -u") && n.index_store == IndexStoreDeclaration::ReadWrite,
         "the two-word verb holds the index store to write"
     );
 }
@@ -236,4 +238,132 @@ fn a_verb_key_fits_its_array_and_spells_its_words() {
     }
     assert_eq!(out[length..], before[length..]);
     kani::cover!(length == MAXIMUM_VERB_BYTES, "a key that fills the array");
+}
+
+/// Falsification: replayable `falsifications/verbs.verification.a_verb_is_its_bytes_or_refused.patch`
+/// For any input of up to one more than [`MAXIMUM_VERB_BYTES`] bytes, [`Verb::try_new`] accepts
+/// exactly one or two non-empty words, one space between, of at most [`MAXIMUM_VERB_BYTES`] bytes
+/// in all, and an accepted verb spells its input. A refusal names the first rule broken, and for a
+/// misplaced space, the first space that is not alone between two words.
+#[kani::proof]
+#[kani::unwind(19)]
+fn a_verb_is_its_bytes_or_refused() {
+    const MOST: usize = MAXIMUM_VERB_BYTES + 1;
+    let bytes: [u8; MOST] = kani::any();
+    let length: usize = kani::any();
+    kani::assume(length <= MOST);
+    let input = &bytes[..length];
+
+    let mut misplaced = None;
+    let mut spaces = 0;
+    for (i, &b) in input.iter().enumerate() {
+        if b == b' ' {
+            spaces += 1;
+            if misplaced.is_none() && (i == 0 || i + 1 == length || spaces > 1) {
+                misplaced = Some(i);
+            }
+        }
+    }
+    let expected = if length == 0 {
+        Err(VerbError::Empty)
+    } else if length > MAXIMUM_VERB_BYTES {
+        Err(VerbError::TooLong)
+    } else if let Some(offset) = misplaced {
+        Err(VerbError::MisplacedSpace { offset })
+    } else {
+        Ok(())
+    };
+    let verb = Verb::try_new(input);
+    assert_eq!(verb.map(|_| ()), expected);
+    if let Ok(verb) = verb {
+        assert_eq!(verb.as_bytes(), input);
+    }
+    kani::cover!(
+        verb.is_ok() && spaces == 1 && length == MAXIMUM_VERB_BYTES,
+        "a two-word verb that fills the bound"
+    );
+}
+
+/// Falsification: replayable `falsifications/verbs.verification.a_verb_table_is_refused_for_exactly_the_first_rule_it_breaks.patch`
+/// For any manifest that keeps its own rules and any table of up to two entries, each `list` or
+/// `list -u` and each granting anything, [`Manifest::check`] refuses the table exactly when an
+/// entry repeats an earlier verb, writes the index store without reading it, or names an
+/// authority the manifest does not declare, and names the first entry and rule broken, in that
+/// order within an entry.
+#[kani::proof]
+#[kani::unwind(18)]
+fn a_verb_table_is_refused_for_exactly_the_first_rule_it_breaks() {
+    let m = any_manifest();
+    let words = [Verb::new(b"list"), Verb::new(b"list -u")];
+    let first = usize::from(kani::any::<bool>());
+    let second = usize::from(kani::any::<bool>());
+    let table = [
+        VerbGrant {
+            verb: words[first],
+            authorities: any_authorities(),
+        },
+        VerbGrant {
+            verb: words[second],
+            authorities: any_authorities(),
+        },
+    ];
+    let entries: usize = kani::any();
+    kani::assume(entries <= 2);
+
+    let declared = |bit: ManifestAuthorities| match bit {
+        ManifestAuthorities::CLOCK => m.clock,
+        ManifestAuthorities::CONFIGURATION => m.configuration,
+        ManifestAuthorities::ENTROPY => m.entropy,
+        ManifestAuthorities::NETWORK => m.network,
+        ManifestAuthorities::DOMAIN => m.domain,
+        ManifestAuthorities::MACHINE => m.machine_statistics,
+        ManifestAuthorities::SHARE => m.job_budget,
+        ManifestAuthorities::INSTALLER => m.installer,
+        ManifestAuthorities::CATALOG => m.catalog,
+        ManifestAuthorities::INDEXES => m.index_store != IndexStoreDeclaration::Forbidden,
+        ManifestAuthorities::INDEXES_WRITE => m.index_store == IndexStoreDeclaration::ReadWrite,
+        _ => m.activation_directory,
+    };
+    let mut expected = Ok(());
+    for index in 0..entries {
+        let a = table[index].authorities;
+        let mut undeclared = 0u16;
+        for shift in 0..12 {
+            let bit = ManifestAuthorities(1 << shift);
+            if a.contains(bit) && !declared(bit) {
+                undeclared |= 1 << shift;
+            }
+        }
+        expected = if index == 1 && first == second {
+            Err(ManifestError::RepeatedVerb { index })
+        } else if a.contains(ManifestAuthorities::INDEXES_WRITE)
+            && !a.contains(ManifestAuthorities::INDEXES)
+        {
+            Err(ManifestError::IndexWriteWithoutRead { index })
+        } else if undeclared != 0 {
+            Err(ManifestError::UndeclaredAuthority {
+                index,
+                undeclared: ManifestAuthorities(undeclared),
+            })
+        } else {
+            Ok(())
+        };
+        if expected.is_err() {
+            break;
+        }
+    }
+    let checked = match entries {
+        0 => m.check(&[]),
+        1 => m.check(&table[..1]),
+        _ => m.check(&table),
+    };
+    assert_eq!(checked, expected);
+    kani::cover!(
+        entries == 2 && first != second && checked.is_ok(),
+        "a two-entry table that keeps every rule"
+    );
+    kani::cover!(
+        matches!(checked, Err(ManifestError::RepeatedVerb { .. })),
+        "a repeated verb"
+    );
 }

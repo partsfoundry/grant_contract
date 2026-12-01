@@ -3,10 +3,14 @@
 # A line without a reason is refused, and a line naming a survivor that no longer exists is
 # refused too, so this list can only shrink by a diff that says why.
 src/verbs.rs:34 # CLOCK is `1 << 0`, and `1 >> 0` is the same bit
-src/manifest.rs:378 # ENUMERATE is `1 << 0`, and `1 >> 0` is the same bit
-src/manifest.rs:383 # the rights bits are single and distinct (RIGHTS_BITS_DO_NOT_OVERLAP), so `|` and `^` agree
-src/manifest.rs:386 # the rights bits are single and distinct (RIGHTS_BITS_DO_NOT_OVERLAP), so `|` and `^` agree
-src/manifest.rs:387 # the rights bits are single and distinct (RIGHTS_BITS_DO_NOT_OVERLAP), so `|` and `^` agree
-src/manifest.rs:157 # `j *= 1` from zero never advances, so the duplicate scan never ends; the tests hang rather than pass
-src/manifest.rs:160 # `i *= 1` from zero never advances, so the letter walk never ends; the tests hang rather than pass
-src/manifest.rs:201 # `i *= 1` from zero never advances, so the widening-letter search never ends; the tests hang rather than pass
+src/manifest.rs:383 # ENUMERATE is `1 << 0`, and `1 >> 0` is the same bit
+src/manifest.rs:388 # the rights bits are single and distinct (RIGHTS_BITS_DO_NOT_OVERLAP), so `|` and `^` agree
+src/manifest.rs:391 # the rights bits are single and distinct (RIGHTS_BITS_DO_NOT_OVERLAP), so `|` and `^` agree
+src/manifest.rs:392 # the rights bits are single and distinct (RIGHTS_BITS_DO_NOT_OVERLAP), so `|` and `^` agree
+src/manifest.rs:162 # `j *= 1` from zero never advances, so the duplicate scan never ends; the tests hang rather than pass
+src/manifest.rs:165 # `i *= 1` from zero never advances, so the letter walk never ends; the tests hang rather than pass
+src/manifest.rs:206 # `i *= 1` from zero never advances, so the widening-letter search never ends; the tests hang rather than pass
+src/manifest.rs:522 # `earlier *= 1` from zero never advances, so the repeated-verb scan never ends; the tests hang rather than pass
+src/manifest.rs:536 # `index *= 1` from zero never advances, so the verb-table walk never ends; the tests hang rather than pass
+src/verbs.rs:264 # `i *= 1` from zero never advances, so the verb's byte walk never ends; the tests hang rather than pass
+src/verbs.rs:307 # `i *= 1` from zero never advances, so the verb comparison never ends; the tests hang rather than pass
