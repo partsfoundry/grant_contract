@@ -24,6 +24,9 @@ sentence beside it.
   example. The documentation names what a spawner, a planner or a shell does rather than
   programs outside this repository.
 - The package holds the source, the README, the changelog and the licenses, and nothing else.
+- `program_argument_contract` moves to its release-review revision, whose parser reads exactly one
+  page. `page_verb` and `delegated_identity` answer `None` for a slice that is not
+  `program_argument_contract::PAGE_BYTES` long, where they read a shorter slice as far as it went.
 
 ## BUGS
 
