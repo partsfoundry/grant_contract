@@ -59,13 +59,13 @@ fn a_manifest_with(directory: DirectoryGrantDeclaration, options: &[u8]) -> Mani
         configuration: false,
         entropy: false,
         network: false,
-        machine: false,
-        share: false,
+        machine_statistics: false,
+        job_budget: false,
         reboot: false,
         sync: false,
         installer: false,
         catalog: false,
-        indexes: IndexStoreDeclaration::Forbidden,
+        index_store: IndexStoreDeclaration::Forbidden,
         activation_directory: false,
         console_input: false,
         startup: StartupContract::Native,
@@ -82,43 +82,46 @@ fn a_widening_option_must_be_one_the_manifest_declares() {
         subtree_option: Some(letter),
     };
     for letter in *b"rfi" {
-        assert!(a_manifest_with(widening(letter), b"rfi").is_well_formed());
+        assert!(a_manifest_with(widening(letter), b"rfi").is_well_formed(&[]));
     }
-    assert!(!a_manifest_with(widening(b'x'), b"rfi").is_well_formed());
+    assert!(!a_manifest_with(widening(b'x'), b"rfi").is_well_formed(&[]));
     assert_eq!(
-        a_manifest_with(widening(b'x'), b"rfi").check(),
+        a_manifest_with(widening(b'x'), b"rfi").check(&[]),
         Err(ManifestError::UndeclaredSubtreeOption { letter: b'x' })
     );
-    assert!(!a_manifest_with(widening(b'r'), b"").is_well_formed());
-    assert!(a_manifest_with(widening(b'r'), b"r").is_well_formed());
+    assert!(!a_manifest_with(widening(b'r'), b"").is_well_formed(&[]));
+    assert!(a_manifest_with(widening(b'r'), b"r").is_well_formed(&[]));
     let no_widening = DirectoryGrantDeclaration::Required {
         subtree_option: None,
     };
-    assert!(a_manifest_with(no_widening, b"").is_well_formed());
-    assert!(a_manifest_with(DirectoryGrantDeclaration::Forbidden, b"").is_well_formed());
+    assert!(a_manifest_with(no_widening, b"").is_well_formed(&[]));
+    assert!(a_manifest_with(DirectoryGrantDeclaration::Forbidden, b"").is_well_formed(&[]));
 }
 
 /// **A memory grant's range must hold a budget**: equal ends are one budget and allowed, and a
 /// minimum above the maximum is refused. A broken widening option is reported first.
 #[test]
 fn a_memory_range_must_hold_a_budget() {
-    let with_memory = |minimum, maximum, directory| Manifest {
-        memory_grant: MemoryGrantDeclaration::Required { minimum, maximum },
+    let with_memory = |minimum_pages, maximum_pages, directory| Manifest {
+        memory_grant: MemoryGrantDeclaration::Required {
+            minimum_pages,
+            maximum_pages,
+        },
         ..a_manifest_with(directory, b"")
     };
     let forbidden = DirectoryGrantDeclaration::Forbidden;
-    assert_eq!(with_memory(4, 4, forbidden).check(), Ok(()));
-    assert_eq!(with_memory(1, 9, forbidden).check(), Ok(()));
+    assert_eq!(with_memory(4, 4, forbidden).check(&[]), Ok(()));
+    assert_eq!(with_memory(1, 9, forbidden).check(&[]), Ok(()));
     assert_eq!(
-        with_memory(5, 4, forbidden).check(),
+        with_memory(5, 4, forbidden).check(&[]),
         Err(ManifestError::MemoryMinimumAboveMaximum)
     );
-    assert!(!with_memory(5, 4, forbidden).is_well_formed());
+    assert!(!with_memory(5, 4, forbidden).is_well_formed(&[]));
     let undeclared = DirectoryGrantDeclaration::Required {
         subtree_option: Some(b'r'),
     };
     assert_eq!(
-        with_memory(5, 4, undeclared).check(),
+        with_memory(5, 4, undeclared).check(&[]),
         Err(ManifestError::UndeclaredSubtreeOption { letter: b'r' })
     );
 }
@@ -143,11 +146,11 @@ fn equal_manifests_hash_alike() {
 /// stream has a slot for `2>`.**
 #[test]
 fn an_output_declaration_answers_for_its_operators() {
-    let diagnostics = OutputDeclaration::BytesAndDiagnostics { slot: 61 };
+    let diagnostics = OutputDeclaration::BytesAndDiagnostics;
     assert!(OutputDeclaration::Bytes.is_byte_stream());
     assert!(diagnostics.is_byte_stream());
     assert!(!OutputDeclaration::Silent.is_byte_stream());
-    assert_eq!(diagnostics.diagnostics_slot(), Some(61));
+    assert_eq!(diagnostics.diagnostics_slot(), Some(DIAGNOSTICS_SLOT));
     assert_eq!(OutputDeclaration::Bytes.diagnostics_slot(), None);
     assert_eq!(OutputDeclaration::Silent.diagnostics_slot(), None);
 }
@@ -192,4 +195,76 @@ fn the_index_store_opens_with_the_rights_it_declares() {
 fn a_repeated_letter_in_source_is_refused() {
     let letters: &[u8] = core::hint::black_box(b"aa");
     let _ = ShortOptions::new(letters);
+}
+
+/// **A verb table is checked against its manifest**: an entry may name only what the manifest
+/// declares, the index store's write only with its read and only for a store declared read and
+/// written, and no verb twice. The first entry that breaks a rule is named, with its first rule.
+#[test]
+fn a_verb_table_names_only_what_its_manifest_declares() {
+    let m = Manifest {
+        catalog: true,
+        network: true,
+        index_store: IndexStoreDeclaration::ReadOnly,
+        ..a_manifest_with(DirectoryGrantDeclaration::Forbidden, b"")
+    };
+    let entry = |verb: &[u8], authorities| VerbGrant {
+        verb: Verb::new(verb),
+        authorities,
+    };
+    let list = entry(
+        b"list",
+        ManifestAuthorities::CATALOG | ManifestAuthorities::INDEXES,
+    );
+    let install = entry(b"install", ManifestAuthorities::NETWORK);
+    assert_eq!(m.check(&[list, install]), Ok(()));
+    assert!(m.is_well_formed(&[list, install]));
+    assert_eq!(
+        m.check(&[list, install, list]),
+        Err(ManifestError::RepeatedVerb { index: 2 })
+    );
+    // A verb of the full sixteen bytes compares to its last byte and no further.
+    let longest = entry(b"sixteen-byte-ver", ManifestAuthorities::CATALOG);
+    assert_eq!(
+        m.check(&[longest, longest]),
+        Err(ManifestError::RepeatedVerb { index: 1 })
+    );
+    let update = entry(
+        b"update",
+        ManifestAuthorities::INDEXES | ManifestAuthorities::INDEXES_WRITE,
+    );
+    assert_eq!(
+        m.check(&[list, update]),
+        Err(ManifestError::UndeclaredAuthority {
+            index: 1,
+            undeclared: ManifestAuthorities::INDEXES_WRITE,
+        })
+    );
+    let read_write = Manifest {
+        index_store: IndexStoreDeclaration::ReadWrite,
+        ..m
+    };
+    assert_eq!(read_write.check(&[list, update]), Ok(()));
+    let write_alone = entry(b"update", ManifestAuthorities::INDEXES_WRITE);
+    assert_eq!(
+        read_write.check(&[write_alone]),
+        Err(ManifestError::IndexWriteWithoutRead { index: 0 })
+    );
+    let clock = entry(
+        b"time",
+        ManifestAuthorities::CLOCK | ManifestAuthorities::NETWORK,
+    );
+    assert_eq!(
+        m.check(&[clock]),
+        Err(ManifestError::UndeclaredAuthority {
+            index: 0,
+            undeclared: ManifestAuthorities::CLOCK,
+        })
+    );
+    assert!(!m.is_well_formed(&[clock]));
+    // Two verbs that share a first word are two verbs; the same bytes twice are one.
+    let list_upgrades = entry(b"list -u", ManifestAuthorities::CATALOG);
+    assert_eq!(m.check(&[list, list_upgrades]), Ok(()));
+    let lisp = entry(b"lisp", ManifestAuthorities::CATALOG);
+    assert_eq!(m.check(&[list, lisp]), Ok(()));
 }

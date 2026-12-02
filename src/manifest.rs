@@ -3,7 +3,7 @@
 //!
 //! The crate root re-exports every public item.
 
-use crate::{ManifestError, ShortOptionsError};
+use crate::{ManifestError, ShortOptionsError, VerbGrant};
 
 /// **What a program's output slot carries.** Declared per program because this system has two
 /// conventions for "a program said something" and they are not interchangeable; see
@@ -22,16 +22,13 @@ pub enum OutputDeclaration {
     /// not depend on who is reading it.
     Bytes,
     /// [`Bytes`](OutputDeclaration::Bytes) **and a second byte stream** for this program's own
-    /// diagnostics, in the capability table slot named here.
+    /// diagnostics, in the capability table slot [`DIAGNOSTICS_SLOT`].
     ///
-    /// This is what `2>` binds to: the program says where its second stream goes, a tool that
-    /// lists what a program holds prints it, and a program that says nothing has no second stream
-    /// to name. The slot is high and out of
-    /// the way so it is the same in every wiring.
-    BytesAndDiagnostics {
-        /// The capability table slot the diagnostic endpoint is inserted into.
-        slot: u64,
-    },
+    /// This is what `2>` binds to: the program says it has a second stream, a tool that lists what
+    /// a program holds prints it, and a program that says nothing has no second stream to name.
+    /// The slot is one constant every declarer shares, so it is the same in every wiring and no
+    /// manifest can name a slot the spawner does not.
+    BytesAndDiagnostics,
 }
 
 impl OutputDeclaration {
@@ -47,15 +44,23 @@ impl OutputDeclaration {
     pub const fn is_byte_stream(self) -> bool {
         matches!(
             self,
-            OutputDeclaration::Bytes | OutputDeclaration::BytesAndDiagnostics { .. }
+            OutputDeclaration::Bytes | OutputDeclaration::BytesAndDiagnostics
         )
     }
 
-    /// The capability table slot this program's declared second stream lands in, or `None` for a program that
-    /// declares none. `Some` is the whole of what makes `2>` legal on a command line.
-    pub fn diagnostics_slot(self) -> Option<u64> {
+    /// The capability table slot this program's declared second stream lands in, which is always
+    /// [`DIAGNOSTICS_SLOT`], or `None` for a program that declares none. `Some` is the whole of
+    /// what makes `2>` legal on a command line.
+    ///
+    /// ```
+    /// use grant_contract::{DIAGNOSTICS_SLOT, OutputDeclaration};
+    /// const SLOT: Option<u64> = OutputDeclaration::BytesAndDiagnostics.diagnostics_slot();
+    /// assert_eq!(SLOT, Some(DIAGNOSTICS_SLOT));
+    /// assert_eq!(OutputDeclaration::Bytes.diagnostics_slot(), None);
+    /// ```
+    pub const fn diagnostics_slot(self) -> Option<u64> {
         match self {
-            OutputDeclaration::BytesAndDiagnostics { slot } => Some(slot),
+            OutputDeclaration::BytesAndDiagnostics => Some(DIAGNOSTICS_SLOT),
             _ => None,
         }
     }
@@ -284,20 +289,20 @@ pub const INSTALLER_REPLY_SLOT: u64 = 16;
 /// [`INSTALLER_REPLY_SLOT`].
 pub const CATALOG_SLOT: u64 = 17;
 
-/// **Where a program that holds [`Manifest::indexes`] finds the index sources page's capability**,
+/// **Where a program that holds [`Manifest::index_store`] finds the index sources page's capability**,
 /// `READ`, beside the page's mapping at the address the `std` layout fixes, for [`CATALOG_SLOT`]'s
 /// reason. Eighteen, one past it. The index store's directory grant is at the `std` layout's one
 /// directory slot.
 pub const INDEX_SOURCES_SLOT: u64 = 18;
 
-/// **Where a program that declares [`Manifest::machine`] finds the machine statistics page's
+/// **Where a program that declares [`Manifest::machine_statistics`] finds the machine statistics page's
 /// capability** (`free` sees the machine and your share). Eleven, one past [`NETWORK_SLOT`], for
 /// that constant's reasons. The page itself is mapped at the address its contract fixes; the
 /// capability is here so a tool that lists what a program holds has a slot to print, and so the
 /// grant is visible in the table.
 pub const MACHINE_SLOT: u64 = 11;
 
-/// **Where a program that declares [`Manifest::share`] finds its `ENUMERATE` view of this prompt's
+/// **Where a program that declares [`Manifest::job_budget`] finds its `ENUMERATE` view of this prompt's
 /// job budget**. Twelve, one past [`MACHINE_SLOT`].
 pub const SHARE_SLOT: u64 = 12;
 
@@ -394,14 +399,14 @@ impl WordGrant {
 pub enum MemoryGrantDeclaration {
     /// The program takes no memory grant; a planner refuses a line that supplies one.
     Forbidden,
-    /// The program must be granted a budget in `[minimum, maximum]` pages, both ends included. A
+    /// The program must be granted a budget in `[minimum_pages, maximum_pages]`, both ends included. A
     /// planner refuses a line that omits it or asks for a budget outside the range, and
-    /// [`Manifest::check`] refuses a range whose `minimum` exceeds its `maximum`.
+    /// [`Manifest::check`] refuses a range whose `minimum_pages` exceeds its `maximum_pages`.
     Required {
         /// The fewest pages the program accepts.
-        minimum: u64,
+        minimum_pages: u64,
         /// The most pages the program accepts.
-        maximum: u64,
+        maximum_pages: u64,
     },
 }
 
@@ -449,9 +454,10 @@ pub enum DirectoryGrantDeclaration {
 }
 
 impl Manifest {
-    /// **Whether the manifest agrees with itself**, and if not, the first rule it breaks. A
-    /// manifest that fails here is a bug in whoever wrote it, and a caller that builds manifests
-    /// checks this before planning.
+    /// **Whether the manifest agrees with itself and with its verb table**, and if not, the first
+    /// rule it breaks. A manifest that fails here is a bug in whoever wrote it, and a caller that
+    /// builds manifests checks this before planning. A program with no verbs passes an empty
+    /// `verbs`.
     ///
     /// **Provisional name.**
     ///
@@ -462,7 +468,13 @@ impl Manifest {
     /// - [`ManifestError::UndeclaredSubtreeOption`] when the directory grant names a widening
     ///   option that [`short_options`](Manifest::short_options) does not hold, since a planner
     ///   would read an undeclared one as no widening and say nothing;
-    /// - [`ManifestError::MemoryMinimumAboveMaximum`] when the memory grant's range is empty.
+    /// - [`ManifestError::MemoryMinimumAboveMaximum`] when the memory grant's range is empty;
+    /// - then for each entry of `verbs` in order: [`ManifestError::RepeatedVerb`] when an earlier
+    ///   entry holds its verb, [`ManifestError::IndexWriteWithoutRead`] when it names the index
+    ///   store's write without its read, and [`ManifestError::UndeclaredAuthority`] when it names
+    ///   an authority the manifest does not declare.
+    ///
+    /// [`Verb`](crate::Verb) checks a verb's spelling; [`VerbGrant`] shows a table refused.
     ///
     /// ```
     /// use grant_contract::*;
@@ -472,20 +484,17 @@ impl Manifest {
     ///     program_argument: ProgramArgumentDeclaration::Forbidden,
     ///     memory_grant: MemoryGrantDeclaration::Forbidden, file: FileGrantDeclaration::Forbidden,
     ///     output: OutputDeclaration::Bytes, input: InputDeclaration::Forbidden,
-    ///     indexes: IndexStoreDeclaration::Forbidden, startup: StartupContract::Native,
+    ///     index_store: IndexStoreDeclaration::Forbidden, startup: StartupContract::Native,
     ///     reports: true, interruptible: false, clock: false, domain: false, configuration: false,
-    ///     entropy: false, network: false, machine: false, share: false, reboot: false,
+    ///     entropy: false, network: false, machine_statistics: false, job_budget: false, reboot: false,
     ///     sync: false, installer: false, catalog: false, activation_directory: false,
     ///     console_input: false,
     /// };
-    /// assert_eq!(rm.check(), Ok(()));
+    /// assert_eq!(rm.check(&[]), Ok(()));
     /// let undeclared = Manifest { short_options: ShortOptions::new(b"f"), ..rm };
-    /// assert!(matches!(
-    ///     undeclared.check(),
-    ///     Err(ManifestError::UndeclaredSubtreeOption { letter: b'r', .. })
-    /// ));
+    /// assert!(matches!(undeclared.check(&[]), Err(ManifestError::UndeclaredSubtreeOption { .. })));
     /// ```
-    pub const fn check(&self) -> Result<(), ManifestError> {
+    pub const fn check(&self, verbs: &[VerbGrant]) -> Result<(), ManifestError> {
         if let DirectoryGrantDeclaration::Required {
             subtree_option: Some(letter),
         } = self.directory
@@ -493,36 +502,64 @@ impl Manifest {
         {
             return Err(ManifestError::UndeclaredSubtreeOption { letter });
         }
-        if let MemoryGrantDeclaration::Required { minimum, maximum } = self.memory_grant
-            && minimum > maximum
+        if let MemoryGrantDeclaration::Required {
+            minimum_pages,
+            maximum_pages,
+        } = self.memory_grant
+            && minimum_pages > maximum_pages
         {
             return Err(ManifestError::MemoryMinimumAboveMaximum);
+        }
+        let declared = crate::verbs::declared_authorities(self);
+        let mut index = 0;
+        while index < verbs.len() {
+            let entry = verbs[index];
+            let mut earlier = 0;
+            while earlier < index {
+                if verbs[earlier].verb.is(&entry.verb) {
+                    return Err(ManifestError::RepeatedVerb { index });
+                }
+                earlier += 1;
+            }
+            let indexes = crate::ManifestAuthorities::INDEXES;
+            if entry
+                .authorities
+                .contains(crate::ManifestAuthorities::INDEXES_WRITE)
+                && !entry.authorities.contains(indexes)
+            {
+                return Err(ManifestError::IndexWriteWithoutRead { index });
+            }
+            let undeclared = entry.authorities.difference(declared);
+            if !undeclared.is_empty() {
+                return Err(ManifestError::UndeclaredAuthority { index, undeclared });
+            }
+            index += 1;
         }
         Ok(())
     }
 
-    /// Whether [`check`](Self::check) finds nothing wrong.
+    /// Whether [`check`](Self::check) finds nothing wrong with the manifest and `verbs`.
     ///
     /// ```
     /// use grant_contract::*;
     /// let one_to_four_pages = Manifest {
-    ///     memory_grant: MemoryGrantDeclaration::Required { minimum: 1, maximum: 4 },
+    ///     memory_grant: MemoryGrantDeclaration::Required { minimum_pages: 1, maximum_pages: 4 },
     ///     program_argument: ProgramArgumentDeclaration::Forbidden,
     ///     file: FileGrantDeclaration::Forbidden, directory: DirectoryGrantDeclaration::Forbidden,
     ///     short_options: NO_SHORT_OPTIONS, output: OutputDeclaration::Bytes,
-    ///     input: InputDeclaration::Forbidden, indexes: IndexStoreDeclaration::Forbidden,
+    ///     input: InputDeclaration::Forbidden, index_store: IndexStoreDeclaration::Forbidden,
     ///     startup: StartupContract::Native,
     ///     reports: true, interruptible: false, clock: false, domain: false, configuration: false,
-    ///     entropy: false, network: false, machine: false, share: false, reboot: false,
+    ///     entropy: false, network: false, machine_statistics: false, job_budget: false, reboot: false,
     ///     sync: false, installer: false, catalog: false, activation_directory: false,
     ///     console_input: false,
     /// };
-    /// assert!(one_to_four_pages.is_well_formed());
-    /// let four_to_one = MemoryGrantDeclaration::Required { minimum: 4, maximum: 1 };
-    /// assert!(!Manifest { memory_grant: four_to_one, ..one_to_four_pages }.is_well_formed());
+    /// assert!(one_to_four_pages.is_well_formed(&[]));
+    /// let four_to_one = MemoryGrantDeclaration::Required { minimum_pages: 4, maximum_pages: 1 };
+    /// assert!(!Manifest { memory_grant: four_to_one, ..one_to_four_pages }.is_well_formed(&[]));
     /// ```
-    pub const fn is_well_formed(&self) -> bool {
-        self.check().is_ok()
+    pub const fn is_well_formed(&self, verbs: &[VerbGrant]) -> bool {
+        self.check(verbs).is_ok()
     }
 }
 
@@ -605,8 +642,6 @@ pub struct Manifest {
     /// network from this prompt. It reaches no other program's sockets, each being its own
     /// capability, and the stack holds
     /// `socket_contract::NO_PORT_GRANT`, so a declaring program can connect out and cannot listen.
-    ///
-    /// **Provisional field name.**
     pub network: bool,
     /// **Endowed the machine statistics page** (`machine_statistics_contract`): a read-only mapping
     /// at that crate's `PAGE_VIRTUAL_ADDRESS`, and
@@ -615,15 +650,11 @@ pub struct Manifest {
     /// [`clock`](Manifest::clock)'s family. A login may hold it by default and the machine's owner
     /// may withhold it: the shell holds the page and sends it with each spawn request, so a
     /// withheld session's programs say they cannot see the machine.
-    ///
-    /// **Provisional field name.**
-    pub machine: bool,
+    pub machine_statistics: bool,
     /// **Endowed a view of this prompt's job budget, narrowed to `ENUMERATE`**, at [`SHARE_SLOT`]: the region every job this shell runs is carved
     /// from, which the holder can ask what was spent from and on what, and which the holder
     /// cannot spend, split or destroy. `free`'s "yours" line and `slabtop`'s table.
-    ///
-    /// **Provisional field name.**
-    pub share: bool,
+    pub job_budget: bool,
     /// **Endowed the reboot object** (restarting the machine is a kernel object the spawner
     /// hands out), at [`REBOOT_SLOT`], and
     /// the board's PMIC route at [`POWER_MANAGEMENT_CHIP_ROUTE_SLOT`] on a board that has one.
@@ -632,8 +663,6 @@ pub struct Manifest {
     /// Without the declaration the kernel refuses the invoke, the slot being empty. It syncs
     /// nothing; the program syncs through [`Manifest::sync`]. A system grants it to the one
     /// program that restarts the machine and lets no installed image declare it.
-    ///
-    /// **Provisional field name.**
     pub reboot: bool,
     /// **Endowed a sync-only capability to the file server**, at [`SYNC_SLOT`]: an endpoint the
     /// file server binds for syncing alone (`file_system_contract`), so it answers a sync and
@@ -656,16 +685,12 @@ pub struct Manifest {
     /// A verb that names [`ManifestAuthorities::INSTALLER`](crate::ManifestAuthorities::INSTALLER)
     /// keeps [`console_input`](Manifest::console_input) as well, since an install asks the owner
     /// through it.
-    ///
-    /// **Provisional field name** (the block's draft was `activation`).
     pub installer: bool,
     /// **Endowed a read-only copy of the image's package catalog**, mapped at the address the
     /// `std` layout fixes: the `<stem> <digest>` lines the image vouches for, which the kernel's
     /// measurement of the archive covers. What a package manager resolves a name against and
     /// lists, until an index replaces it. Knowledge and not authority: the spawner checks every
     /// install against its own copy.
-    ///
-    /// **Provisional field name.**
     pub catalog: bool,
     /// **Endowed the machine's index store**: a directory grant on
     /// `activation/indexes`, placed where a line's own directory grant would go, and a read-only
@@ -674,16 +699,14 @@ pub struct Manifest {
     /// grants it and no image may declare it; a line that designates its own directory (an
     /// install from a package file in the current directory) gets that one instead, the `std`
     /// layout having one directory slot.
-    ///
-    /// **Provisional field name.**
-    pub indexes: IndexStoreDeclaration,
+    pub index_store: IndexStoreDeclaration,
     /// **Endowed the activation directory, read only**: a directory grant on `activation/`, at the
     /// `std` layout's one directory slot in place of the index store. It holds the table of
     /// installed programs and, beneath it, the index store, so one grant shows what is installed
     /// and what the index copy offers. A package manager's list of available upgrades holds it, to
     /// say which installed packages the index offers newer.
     ///
-    /// Read only, and still the owner's console's to grant, as [`indexes`](Manifest::indexes) is.
+    /// Read only, and still the owner's console's to grant, as [`index_store`](Manifest::index_store) is.
     /// No image or note may carry it, and a verb holding it holds no index store
     /// ([`narrow_by_verb`](crate::narrow_by_verb)), since there is one slot.
     pub activation_directory: bool,
@@ -709,10 +732,10 @@ pub struct Manifest {
     pub startup: StartupContract,
 }
 
-/// **How much of the machine's index store a program holds**; [`Manifest::indexes`] says what the
+/// **How much of the machine's index store a program holds**; [`Manifest::index_store`] says what the
 /// store is. A package manager's update writes the copy, and its list and install only read it,
 /// so a verb chooses between the two
-/// ([`crate::verbs::ManifestAuthorities::INDEXES_WRITE`]).
+/// ([`ManifestAuthorities::INDEXES_WRITE`](crate::ManifestAuthorities::INDEXES_WRITE)).
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Hash)]
 pub enum IndexStoreDeclaration {
     /// None of it. Every program but a package manager.

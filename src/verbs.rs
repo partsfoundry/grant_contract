@@ -6,7 +6,7 @@
 
 use core::ops::{BitAnd, BitOr};
 
-use crate::{IndexStoreDeclaration, Manifest, UnknownAuthorityBitsError};
+use crate::{IndexStoreDeclaration, Manifest, UnknownAuthorityBitsError, VerbError};
 
 /// **The authorities a verb table may hand out**, as bits. Each names one of [`Manifest`]'s fields
 /// the spawner endows from the manifest rather than from the line: nothing a person designates, so
@@ -40,18 +40,18 @@ impl ManifestAuthorities {
     pub const NETWORK: ManifestAuthorities = ManifestAuthorities(1 << 3);
     /// [`Manifest::domain`].
     pub const DOMAIN: ManifestAuthorities = ManifestAuthorities(1 << 4);
-    /// [`Manifest::machine`].
+    /// [`Manifest::machine_statistics`].
     pub const MACHINE: ManifestAuthorities = ManifestAuthorities(1 << 5);
-    /// [`Manifest::share`].
+    /// [`Manifest::job_budget`].
     pub const SHARE: ManifestAuthorities = ManifestAuthorities(1 << 6);
     /// [`Manifest::installer`], and with it [`Manifest::console_input`], which has no bit of its
     /// own: a verb that names this keeps both, and a verb that does not keeps neither.
     pub const INSTALLER: ManifestAuthorities = ManifestAuthorities(1 << 7);
     /// [`Manifest::catalog`].
     pub const CATALOG: ManifestAuthorities = ManifestAuthorities(1 << 8);
-    /// [`Manifest::indexes`], read only.
+    /// [`Manifest::index_store`], read only.
     pub const INDEXES: ManifestAuthorities = ManifestAuthorities(1 << 9);
-    /// [`Manifest::indexes`], read and written: a package manager's update. Holds nothing without
+    /// [`Manifest::index_store`], read and written: a package manager's update. Holds nothing without
     /// [`ManifestAuthorities::INDEXES`].
     pub const INDEXES_WRITE: ManifestAuthorities = ManifestAuthorities(1 << 10);
     /// [`Manifest::activation_directory`]: `activation/`, read only, in place of the index store
@@ -200,16 +200,164 @@ impl TryFrom<u16> for ManifestAuthorities {
     }
 }
 
+/// **A verb, checked**: the word a line gives after a program's name, or that word, one space and
+/// the word after it, for a verb whose option changes what it holds (`list -u`). Held inline, at
+/// most [`MAXIMUM_VERB_BYTES`] bytes, so a table decoded from bytes needs no allocation.
+///
+/// [`try_new`](Verb::try_new) refuses a verb no line can spell: an empty one, one longer than
+/// [`MAXIMUM_VERB_BYTES`], and one whose spaces do not separate exactly two words.
+///
+/// **Provisional name.**
+///
+/// ```
+/// use grant_contract::Verb;
+/// const LIST_UPGRADES: Verb = Verb::new(b"list -u");
+/// assert_eq!(LIST_UPGRADES.as_bytes(), b"list -u");
+/// ```
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Hash)]
+pub struct Verb {
+    bytes: [u8; MAXIMUM_VERB_BYTES],
+    length_bytes: u8,
+}
+
+impl Verb {
+    /// **A verb from its bytes**, if it is one a line can spell.
+    ///
+    /// # Errors
+    ///
+    /// Checked in this order:
+    ///
+    /// - [`VerbError::Empty`] for no bytes;
+    /// - [`VerbError::TooLong`] for more than [`MAXIMUM_VERB_BYTES`];
+    /// - [`VerbError::MisplacedSpace`] for a space that does not stand alone between two words:
+    ///   a first or last byte, or a second space. It carries the space's offset.
+    ///
+    /// ```
+    /// use grant_contract::{Verb, VerbError};
+    /// assert_eq!(Verb::try_new(b"install")?.as_bytes(), b"install");
+    /// assert_eq!(Verb::try_new(b""), Err(VerbError::Empty));
+    /// assert_eq!(Verb::try_new(b"seventeen-bytes-a"), Err(VerbError::TooLong));
+    /// assert!(matches!(
+    ///     Verb::try_new(b"list -u -a"),
+    ///     Err(VerbError::MisplacedSpace { offset: 7, .. })
+    /// ));
+    /// # Ok::<(), VerbError>(())
+    /// ```
+    pub const fn try_new(verb: &[u8]) -> Result<Verb, VerbError> {
+        if verb.is_empty() {
+            return Err(VerbError::Empty);
+        }
+        if verb.len() > MAXIMUM_VERB_BYTES {
+            return Err(VerbError::TooLong);
+        }
+        let mut bytes = [0u8; MAXIMUM_VERB_BYTES];
+        let mut spaces = 0;
+        let mut i = 0;
+        while i < verb.len() {
+            if verb[i] == b' ' {
+                spaces += 1;
+                if i == 0 || i + 1 == verb.len() || spaces > 1 {
+                    return Err(VerbError::MisplacedSpace { offset: i });
+                }
+            }
+            bytes[i] = verb[i];
+            i += 1;
+        }
+        Ok(Verb {
+            bytes,
+            length_bytes: verb.len() as u8,
+        })
+    }
+
+    /// [`try_new`](Verb::try_new) for a table written in source, where a bad verb is a compile
+    /// error rather than a value.
+    ///
+    /// # Panics
+    ///
+    /// When [`try_new`](Verb::try_new) refuses `verb`. In a `const` that panic is a compile
+    /// error; a caller holding bytes it did not write calls [`try_new`](Verb::try_new) instead.
+    ///
+    /// ```
+    /// use grant_contract::Verb;
+    /// const INSTALL: Verb = Verb::new(b"install");
+    /// assert_eq!(INSTALL.as_bytes(), b"install");
+    /// ```
+    pub const fn new(verb: &[u8]) -> Verb {
+        match Verb::try_new(verb) {
+            Ok(v) => v,
+            Err(_) => panic!("a verb is one or two words of at most 16 bytes, one space between"),
+        }
+    }
+
+    /// The verb's bytes, as a line spells it.
+    pub const fn as_bytes(&self) -> &[u8] {
+        self.bytes.split_at(self.length_bytes as usize).0
+    }
+
+    /// Whether `other` is the same verb, for a `const` caller, which `==` is not yet.
+    pub(crate) const fn is(&self, other: &Verb) -> bool {
+        if self.length_bytes != other.length_bytes {
+            return false;
+        }
+        let mut i = 0;
+        while i < self.length_bytes as usize {
+            if self.bytes[i] != other.bytes[i] {
+                return false;
+            }
+            i += 1;
+        }
+        true
+    }
+}
+
+impl TryFrom<&[u8]> for Verb {
+    type Error = VerbError;
+
+    /// [`Verb::try_new`].
+    ///
+    /// # Errors
+    ///
+    /// Those of [`Verb::try_new`].
+    fn try_from(verb: &[u8]) -> Result<Self, Self::Error> {
+        Verb::try_new(verb)
+    }
+}
+
 /// **One verb and what it is granted**: a package manager's `list` reads the catalog and nothing
 /// else; its `install` also holds the installer and the network. A list of these pairs is the
 /// whole of a verb table, in the spawner's row for a program or in the manifest a program carries
-/// as bytes, whose verb record is the same list.
+/// as bytes, whose verb record is the same list. [`Manifest::check`] checks a table against its
+/// manifest.
+///
+/// ```
+/// use grant_contract::*;
+/// let list = VerbGrant { verb: Verb::new(b"list"), authorities: ManifestAuthorities::CATALOG };
+/// let install = VerbGrant { verb: Verb::new(b"install"), authorities: ManifestAuthorities::NETWORK };
+/// let catalog = Manifest {
+///     catalog: true,
+///     program_argument: ProgramArgumentDeclaration::Forbidden,
+///     memory_grant: MemoryGrantDeclaration::Forbidden, file: FileGrantDeclaration::Forbidden,
+///     directory: DirectoryGrantDeclaration::Forbidden, short_options: NO_SHORT_OPTIONS,
+///     output: OutputDeclaration::Bytes, input: InputDeclaration::Forbidden,
+///     index_store: IndexStoreDeclaration::Forbidden, startup: StartupContract::Native,
+///     reports: true, interruptible: false, clock: false, domain: false, configuration: false,
+///     entropy: false, network: false, machine_statistics: false, job_budget: false, reboot: false,
+///     sync: false, installer: false, activation_directory: false, console_input: false,
+/// };
+/// assert_eq!(catalog.check(&[list]), Ok(()));
+/// assert!(matches!(
+///     catalog.check(&[list, install]),
+///     Err(ManifestError::UndeclaredAuthority { index: 1, .. })
+/// ));
+/// assert!(matches!(
+///     catalog.check(&[list, list]),
+///     Err(ManifestError::RepeatedVerb { index: 1, .. })
+/// ));
+/// ```
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Hash)]
 pub struct VerbGrant {
-    /// The word, as typed after the program's name, or that word, one space and the word after
-    /// it, for a verb whose option changes what it holds (`list -u`). At most [`MAXIMUM_VERB_BYTES`]
-    /// bytes. [`narrow_by_verb`] tries the two words first and then the first alone.
-    pub verb: &'static str,
+    /// The verb. [`narrow_by_verb`] tries a line's two words first and then the first alone.
+    pub verb: Verb,
     /// What a line with this verb is endowed with, of what the manifest declares.
     pub authorities: ManifestAuthorities,
 }
@@ -218,10 +366,44 @@ pub struct VerbGrant {
 /// sixteen.
 pub const MAXIMUM_VERB_BYTES: usize = 16;
 
-/// **A manifest narrowed by the verb a line used**, so one program can serve every verb: with an empty
-/// `verbs` the manifest is returned as it is, and otherwise each field [`ManifestAuthorities`] names is kept only
-/// when the manifest declares it and the verb's entry names it. A `verb` not in the table, or none,
-/// keeps none of them: the program runs holding only what no verb chooses, and says what it takes.
+/// **The authorities `m` declares**: the bit of each field [`ManifestAuthorities`] names that the
+/// manifest sets, [`ManifestAuthorities::INDEXES`] for an index store held at all, and
+/// [`ManifestAuthorities::INDEXES_WRITE`] for one held read and written.
+pub(crate) const fn declared_authorities(m: &Manifest) -> ManifestAuthorities {
+    bit(m.clock, ManifestAuthorities::CLOCK)
+        .union(bit(m.configuration, ManifestAuthorities::CONFIGURATION))
+        .union(bit(m.entropy, ManifestAuthorities::ENTROPY))
+        .union(bit(m.network, ManifestAuthorities::NETWORK))
+        .union(bit(m.domain, ManifestAuthorities::DOMAIN))
+        .union(bit(m.machine_statistics, ManifestAuthorities::MACHINE))
+        .union(bit(m.job_budget, ManifestAuthorities::SHARE))
+        .union(bit(m.installer, ManifestAuthorities::INSTALLER))
+        .union(bit(m.catalog, ManifestAuthorities::CATALOG))
+        .union(bit(
+            !matches!(m.index_store, IndexStoreDeclaration::Forbidden),
+            ManifestAuthorities::INDEXES,
+        ))
+        .union(bit(
+            matches!(m.index_store, IndexStoreDeclaration::ReadWrite),
+            ManifestAuthorities::INDEXES_WRITE,
+        ))
+        .union(bit(m.activation_directory, ManifestAuthorities::ACTIVATION))
+}
+
+/// `authority` when `declared`, and nothing otherwise.
+const fn bit(declared: bool, authority: ManifestAuthorities) -> ManifestAuthorities {
+    if declared {
+        authority
+    } else {
+        ManifestAuthorities::NONE
+    }
+}
+
+/// **A manifest narrowed by the verb a line used**, so one program can serve every verb: each field
+/// [`ManifestAuthorities`] names is kept only when the manifest declares it and the verb's entry
+/// names it. A `verb` not in the table, or none, keeps none of them, and so does an empty table: the
+/// program runs holding only what no verb chooses, and says what it takes. A caller whose program
+/// has no verbs endows from the manifest itself and does not call this.
 ///
 /// So a package manager's `list` cannot reach the installer or the network, just as `watch` holds
 /// exactly what `ps` holds when they are two programs. The shell calls this to plan and preview,
@@ -231,7 +413,7 @@ pub const MAXIMUM_VERB_BYTES: usize = 16;
 ///
 /// - [`Manifest::console_input`] is kept exactly when [`ManifestAuthorities::INSTALLER`] is, since
 ///   the owner's yes to an install is the one thing read through it;
-/// - [`Manifest::indexes`] is kept read and written only under both
+/// - [`Manifest::index_store`] is kept read and written only under both
 ///   [`ManifestAuthorities::INDEXES`] and [`ManifestAuthorities::INDEXES_WRITE`], read only under
 ///   [`ManifestAuthorities::INDEXES`], and not at all otherwise.
 ///
@@ -244,9 +426,6 @@ pub const MAXIMUM_VERB_BYTES: usize = 16;
 /// [`short_options`](Manifest::short_options), [`output`](Manifest::output),
 /// [`input`](Manifest::input) and [`startup`](Manifest::startup).
 pub fn narrow_by_verb(m: &Manifest, verbs: &[VerbGrant], verb: Option<&[u8]>) -> Manifest {
-    if verbs.is_empty() {
-        return *m;
-    }
     let first = verb.map(|v| v.split(|&b| b == b' ').next().unwrap_or(v));
     let find = |key: Option<&[u8]>| verbs.iter().find(|v| Some(v.verb.as_bytes()) == key);
     let g = find(verb)
@@ -258,15 +437,15 @@ pub fn narrow_by_verb(m: &Manifest, verbs: &[VerbGrant], verb: Option<&[u8]>) ->
         entropy: m.entropy && g.contains(ManifestAuthorities::ENTROPY),
         network: m.network && g.contains(ManifestAuthorities::NETWORK),
         domain: m.domain && g.contains(ManifestAuthorities::DOMAIN),
-        machine: m.machine && g.contains(ManifestAuthorities::MACHINE),
-        share: m.share && g.contains(ManifestAuthorities::SHARE),
+        machine_statistics: m.machine_statistics && g.contains(ManifestAuthorities::MACHINE),
+        job_budget: m.job_budget && g.contains(ManifestAuthorities::SHARE),
         installer: m.installer && g.contains(ManifestAuthorities::INSTALLER),
         catalog: m.catalog && g.contains(ManifestAuthorities::CATALOG),
         activation_directory: m.activation_directory && g.contains(ManifestAuthorities::ACTIVATION),
         // **Standard input rides with the installer**: the owner's yes at install is the one thing
         // read through it, so a verb that holds no installer reads nothing typed.
         console_input: m.console_input && g.contains(ManifestAuthorities::INSTALLER),
-        indexes: match m.indexes {
+        index_store: match m.index_store {
             IndexStoreDeclaration::ReadWrite
                 if g.contains(
                     ManifestAuthorities::INDEXES.union(ManifestAuthorities::INDEXES_WRITE),
@@ -316,57 +495,6 @@ pub fn verb_key<'o>(
         len += 1 + option.len();
     }
     Some(&out[..len])
-}
-
-/// **The approval a delegated line asks to act within** (a scripted install is granted only
-/// what the owner's approval file allows): the word after `--within` on the argument page,
-/// copied into `out`, its length returned. The name is one component of a store path, so it is
-/// `None` when the line says no `--within` and when the name:
-///
-/// - is empty, or longer than thirty-two bytes, which is the store's component bound;
-/// - holds a space, a slash (`/`) or a NUL (null) byte;
-/// - is exactly `.` or `..`.
-///
-/// The progenitor reads this when it places the installer endpoint, and the badge
-/// carries the approval the name is stored under; `jig` reads its own copy of the same words to
-/// know that its check is the progenitor's.
-///
-/// ```
-/// use grant_contract::delegated_identity;
-/// let mut page = [0u8; program_argument_contract::PAGE_BYTES];
-/// let mut builder = program_argument_contract::PageBuilder::new(&mut page);
-/// for word in ["jig", "install", "--within", "lab-runner", "greeting"] {
-///     builder.push(word.as_bytes()).unwrap();
-/// }
-/// builder.finish().unwrap();
-/// let mut out = [0u8; 32];
-/// let n = delegated_identity(&page, &mut out).unwrap();
-/// assert_eq!(&out[..n], b"lab-runner");
-/// ```
-pub fn delegated_identity(page: &[u8], out: &mut [u8; 32]) -> Option<usize> {
-    let arguments = parse(page)?;
-    let mut words = arguments.iter().skip(1);
-    while let Some(word) = words.next() {
-        if word == b"--within" {
-            let name = words.next()?;
-            if !is_one_component_name(name) {
-                return None;
-            }
-            out[..name.len()].copy_from_slice(name);
-            return Some(name.len());
-        }
-    }
-    None
-}
-
-/// Whether `name` may stand as one component of a store path: at most thirty-two bytes, neither
-/// empty nor `.` nor `..`, and holding no space, slash or NUL byte.
-fn is_one_component_name(name: &[u8]) -> bool {
-    !name.is_empty()
-        && name.len() <= 32
-        && name != b"."
-        && name != b".."
-        && !name.iter().any(|&byte| matches!(byte, b' ' | b'/' | 0))
 }
 
 /// **The verb on an argument page**: its `argv[1]`, and `argv[2]` after a space when both fit,
@@ -427,13 +555,13 @@ mod tests {
         configuration: false,
         entropy: false,
         network: false,
-        machine: false,
-        share: false,
+        machine_statistics: false,
+        job_budget: false,
         reboot: false,
         sync: false,
         installer: false,
         catalog: false,
-        indexes: IndexStoreDeclaration::Forbidden,
+        index_store: IndexStoreDeclaration::Forbidden,
         activation_directory: false,
         console_input: false,
         startup: StartupContract::Std,
@@ -450,8 +578,8 @@ mod tests {
         page
     }
 
-    /// **A page's verb fits the key buffer, and an empty word is no verb.** The shell's reading
-    /// caps a word at [`MAXIMUM_VERB_BYTES`] before it reaches [`verb_key`], but the progenitor reads the
+    /// **A page's verb fits the key buffer, and an empty word is no verb.** A shell's reading
+    /// caps a word at [`MAXIMUM_VERB_BYTES`] before it reaches [`verb_key`], but a spawner reads the
     /// page, where an argument may be any length: one byte too long would overrun `out`.
     #[test]
     fn a_page_verb_is_bounded_and_never_empty() {
@@ -461,11 +589,11 @@ mod tests {
             page_verb(&page, &mut out).map(<[u8]>::to_vec)
         };
         assert_eq!(
-            read(&[b"jig", b"sixteen-bytes-ab"]),
+            read(&[b"packages", b"sixteen-bytes-ab"]),
             Some(b"sixteen-bytes-ab".to_vec())
         );
-        assert_eq!(read(&[b"jig", b"seventeen-bytes-a"]), None);
-        assert_eq!(read(&[b"jig", b"", b"-u"]), None);
+        assert_eq!(read(&[b"packages", b"seventeen-bytes-a"]), None);
+        assert_eq!(read(&[b"packages", b"", b"-u"]), None);
     }
 
     /// **Each authority a verb can choose is narrowed on its own.** A manifest declaring all twelve,
@@ -478,32 +606,35 @@ mod tests {
             entropy: true,
             network: true,
             domain: true,
-            machine: true,
-            share: true,
+            machine_statistics: true,
+            job_budget: true,
             installer: true,
             catalog: true,
-            indexes: IndexStoreDeclaration::ReadWrite,
+            index_store: IndexStoreDeclaration::ReadWrite,
             activation_directory: true,
             console_input: true,
             ..NOTHING
         };
-        let one = |verb: &'static str, authorities| VerbGrant { verb, authorities };
+        let one = |verb: &[u8], authorities| VerbGrant {
+            verb: Verb::new(verb),
+            authorities,
+        };
         let table = [
-            one("a", ManifestAuthorities::CLOCK),
-            one("b", ManifestAuthorities::CONFIGURATION),
-            one("c", ManifestAuthorities::ENTROPY),
-            one("d", ManifestAuthorities::NETWORK),
-            one("e", ManifestAuthorities::DOMAIN),
-            one("f", ManifestAuthorities::MACHINE),
-            one("g", ManifestAuthorities::SHARE),
-            one("h", ManifestAuthorities::INSTALLER),
-            one("i", ManifestAuthorities::CATALOG),
-            one("j", ManifestAuthorities::INDEXES),
+            one(b"a", ManifestAuthorities::CLOCK),
+            one(b"b", ManifestAuthorities::CONFIGURATION),
+            one(b"c", ManifestAuthorities::ENTROPY),
+            one(b"d", ManifestAuthorities::NETWORK),
+            one(b"e", ManifestAuthorities::DOMAIN),
+            one(b"f", ManifestAuthorities::MACHINE),
+            one(b"g", ManifestAuthorities::SHARE),
+            one(b"h", ManifestAuthorities::INSTALLER),
+            one(b"i", ManifestAuthorities::CATALOG),
+            one(b"j", ManifestAuthorities::INDEXES),
             one(
-                "k",
+                b"k",
                 ManifestAuthorities::INDEXES.union(ManifestAuthorities::INDEXES_WRITE),
             ),
-            one("l", ManifestAuthorities::ACTIVATION),
+            one(b"l", ManifestAuthorities::ACTIVATION),
         ];
         for v in &table {
             let n = narrow_by_verb(&all, &table, Some(v.verb.as_bytes()));
@@ -513,12 +644,12 @@ mod tests {
                 n.entropy,
                 n.network,
                 n.domain,
-                n.machine,
-                n.share,
+                n.machine_statistics,
+                n.job_budget,
                 n.installer,
                 n.catalog,
-                n.indexes != IndexStoreDeclaration::Forbidden,
-                n.indexes == IndexStoreDeclaration::ReadWrite,
+                n.index_store != IndexStoreDeclaration::Forbidden,
+                n.index_store == IndexStoreDeclaration::ReadWrite,
                 n.activation_directory,
             ];
             let bits = held
@@ -526,7 +657,7 @@ mod tests {
                 .enumerate()
                 .filter(|(_, h)| **h)
                 .fold(0u16, |b, (i, _)| b | 1 << i);
-            assert_eq!(bits, v.authorities.bits(), "verb {}", v.verb);
+            assert_eq!(bits, v.authorities.bits(), "verb {:?}", v.verb);
             assert_eq!(
                 n.console_input, n.installer,
                 "stdin rides with the installer"
@@ -550,78 +681,6 @@ mod tests {
                 .bits(),
             ManifestAuthorities::CLOCK.bits() | ManifestAuthorities::SHARE.bits()
         );
-    }
-
-    /// **The approval a line acts within is a store name**: the word after `--within`, at most the
-    /// store's thirty-two byte component, so thirty-two is a name and thirty-three is refused
-    /// whole; a line that says no `--within` names none.
-    #[test]
-    fn a_delegated_line_names_an_approval_of_at_most_thirty_two_bytes() {
-        let named = |words: &[&[u8]], out: &mut [u8; 32]| delegated_identity(&page(words), out);
-        let mut out = [0u8; 32];
-        assert_eq!(
-            named(
-                &[b"jig", b"install", b"--within", b"lab-runner", b"greeting"],
-                &mut out
-            ),
-            Some(10)
-        );
-        assert_eq!(&out[..10], b"lab-runner");
-        let at_the_bound = [b'n'; 32];
-        assert_eq!(
-            named(&[b"jig", b"install", b"--within", &at_the_bound], &mut out),
-            Some(32)
-        );
-        let past_it = [b'n'; 33];
-        assert_eq!(
-            named(&[b"jig", b"install", b"--within", &past_it], &mut out),
-            None
-        );
-        assert_eq!(named(&[b"jig", b"install", b"greeting"], &mut out), None);
-    }
-
-    /// **An approval name is one store path component**: a name that is empty, holds a space, a
-    /// slash or a NUL byte, or is exactly `.` or `..`, is refused, and the bytes in `out` are left
-    /// as they were. A name that only starts with a dot, or holds two dots among other bytes, is a
-    /// name.
-    #[test]
-    fn an_approval_name_that_is_not_one_component_is_refused() {
-        let named = |name: &[u8], out: &mut [u8; 32]| {
-            delegated_identity(&page(&[b"jig", b"install", b"--within", name]), out)
-        };
-        for refused in [
-            &b""[..],
-            b"a b",
-            b"/",
-            b"a/b",
-            b"lab-runner/",
-            b"/lab-runner",
-            b"\0",
-            b"a\0b",
-            b"lab-runner\0",
-            b".",
-            b"..",
-        ] {
-            let mut out = [0xa5u8; 32];
-            assert_eq!(named(refused, &mut out), None, "{refused:?}");
-            assert_eq!(out, [0xa5u8; 32], "{refused:?}");
-        }
-        for accepted in [
-            &b"lab-runner"[..],
-            b".hidden",
-            b"...",
-            b"a..b",
-            b"..a",
-            b"a.",
-        ] {
-            let mut out = [0u8; 32];
-            assert_eq!(
-                named(accepted, &mut out),
-                Some(accepted.len()),
-                "{accepted:?}"
-            );
-            assert_eq!(&out[..accepted.len()], accepted);
-        }
     }
 
     #[test]
@@ -755,11 +814,11 @@ mod tests {
         };
         let table = [
             VerbGrant {
-                verb: "list",
+                verb: Verb::new(b"list"),
                 authorities: ManifestAuthorities::CLOCK,
             },
             VerbGrant {
-                verb: "list -u",
+                verb: Verb::new(b"list -u"),
                 authorities: ManifestAuthorities::NETWORK,
             },
         ];
@@ -769,5 +828,64 @@ mod tests {
         assert!(narrowed(b"list").clock);
         let stranger = narrowed(b"show -u");
         assert!(!stranger.clock && !stranger.network);
+    }
+
+    /// **An empty table grants nothing a verb chooses**, under any word and under none, as a
+    /// table without the line's verb does; what no verb chooses stays as declared.
+    #[test]
+    fn an_empty_table_grants_nothing_a_verb_chooses() {
+        let all = Manifest {
+            clock: true,
+            network: true,
+            index_store: IndexStoreDeclaration::ReadWrite,
+            reboot: true,
+            ..NOTHING
+        };
+        for line in [None, Some(&b"list"[..]), Some(b"")] {
+            let n = narrow_by_verb(&all, &[], line);
+            assert_eq!(
+                n,
+                Manifest {
+                    reboot: true,
+                    ..NOTHING
+                },
+                "{line:?}"
+            );
+        }
+    }
+
+    /// **A verb is one or two words of at most sixteen bytes, one space between**, and each
+    /// refusal names its rule; a space names its offset.
+    #[test]
+    fn a_verb_is_one_or_two_words_of_at_most_sixteen_bytes() {
+        for accepted in [
+            &b"a"[..],
+            b"list",
+            b"list -u",
+            b"sixteen-bytes-ab",
+            b"fifteen-byte -u",
+        ] {
+            assert_eq!(
+                Verb::try_new(accepted).map(|v| v.as_bytes().to_vec()),
+                Ok(accepted.to_vec())
+            );
+        }
+        assert_eq!(Verb::try_new(b""), Err(VerbError::Empty));
+        assert_eq!(Verb::try_new(b"seventeen-bytes-a"), Err(VerbError::TooLong));
+        assert_eq!(Verb::try_new(&[b' '; 17]), Err(VerbError::TooLong));
+        for (refused, offset) in [
+            (&b" "[..], 0),
+            (b" list", 0),
+            (b"list ", 4),
+            (b"list  -u", 5),
+            (b"list -u -a", 7),
+        ] {
+            assert_eq!(
+                Verb::try_new(refused),
+                Err(VerbError::MisplacedSpace { offset }),
+                "{refused:?}"
+            );
+            assert_eq!(Verb::try_from(refused), Verb::try_new(refused));
+        }
     }
 }

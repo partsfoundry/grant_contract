@@ -31,6 +31,39 @@ fn each_refusal_says_which_rule_it_breaks() {
         "the memory grant's minimum exceeds its maximum"
     );
     assert_eq!(
+        ManifestError::RepeatedVerb { index: 1 }.to_string(),
+        "verb table entry 1 repeats an earlier verb"
+    );
+    assert_eq!(
+        ManifestError::UndeclaredAuthority {
+            index: 2,
+            undeclared: ManifestAuthorities::NETWORK,
+        }
+        .to_string(),
+        "verb table entry 2 names NETWORK, which the manifest does not declare"
+    );
+    assert_eq!(
+        ManifestError::UndeclaredAuthority {
+            index: 0,
+            undeclared: ManifestAuthorities::CLOCK | ManifestAuthorities::INDEXES_WRITE,
+        }
+        .to_string(),
+        "verb table entry 0 names CLOCK | INDEXES_WRITE, which the manifest does not declare"
+    );
+    assert_eq!(
+        ManifestError::IndexWriteWithoutRead { index: 3 }.to_string(),
+        "verb table entry 3 writes the index store without reading it"
+    );
+    assert_eq!(VerbError::Empty.to_string(), "a verb is empty");
+    assert_eq!(
+        VerbError::TooLong.to_string(),
+        "a verb is longer than 16 bytes"
+    );
+    assert_eq!(
+        VerbError::MisplacedSpace { offset: 4 }.to_string(),
+        "the space at offset 4 does not stand alone between two words"
+    );
+    assert_eq!(
         UnknownAuthorityBitsError { unknown: 1 << 12 }.to_string(),
         "bits 0x1000 name no authority"
     );
@@ -39,9 +72,10 @@ fn each_refusal_says_which_rule_it_breaks() {
 /// **Each type is an error a caller can box or chain**, with no source beneath it.
 #[test]
 fn each_type_is_an_error_with_no_source() {
-    let errors: [&dyn core::error::Error; 3] = [
+    let errors: [&dyn core::error::Error; 4] = [
         &ShortOptionsError::TooManyLetters,
         &ManifestError::MemoryMinimumAboveMaximum,
+        &VerbError::Empty,
         &UnknownAuthorityBitsError { unknown: 1 << 15 },
     ];
     for error in errors {

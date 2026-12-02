@@ -24,12 +24,11 @@ pub const VERSION: u32 = 1;
 /// program declares the pair of this id and [`VERSION`].
 pub const INTERFACE_ID: u64 = 17;
 
-pub mod verbs;
-
 mod error;
 mod manifest;
+mod verbs;
 
-pub use error::{ManifestError, ShortOptionsError, UnknownAuthorityBitsError};
+pub use error::{ManifestError, ShortOptionsError, UnknownAuthorityBitsError, VerbError};
 
 pub use manifest::{
     CATALOG_SLOT, DIAGNOSTICS_SLOT, DOMAIN_SLOT, DirectoryGrantDeclaration, ENTROPY_SLOT,
@@ -41,6 +40,5 @@ pub use manifest::{
     StartupContract, WordGrant,
 };
 pub use verbs::{
-    MAXIMUM_VERB_BYTES, ManifestAuthorities, VerbGrant, delegated_identity, narrow_by_verb,
-    page_verb, verb_key,
+    MAXIMUM_VERB_BYTES, ManifestAuthorities, Verb, VerbGrant, narrow_by_verb, page_verb, verb_key,
 };
