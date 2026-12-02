@@ -506,20 +506,26 @@ pub fn verb_key<'o>(
 /// use grant_contract::{MAXIMUM_VERB_BYTES, page_verb};
 /// use program_argument_contract::{PAGE_BYTES, PageBuilder};
 /// let mut page = [0u8; PAGE_BYTES];
-/// let mut builder = PageBuilder::new(&mut page).map_err(|_| "the page is the wrong length")?;
+/// let mut builder = PageBuilder::new(&mut page);
 /// for word in ["packages", "list", "-u"] {
 ///     builder.push(word.as_bytes()).map_err(|_| "the page is full")?;
 /// }
-/// builder.finish();
+/// builder.finish().map_err(|_| "the page is full")?;
 /// let mut out = [0u8; MAXIMUM_VERB_BYTES];
 /// assert_eq!(page_verb(&page, &mut out), Some(&b"list -u"[..]));
 /// # Ok::<(), &str>(())
 /// ```
 pub fn page_verb<'o>(page: &[u8], out: &'o mut [u8; MAXIMUM_VERB_BYTES]) -> Option<&'o [u8]> {
-    let arguments = program_argument_contract::ArgumentPage::parse(page);
+    let arguments = parse(page)?;
     let mut words = arguments.iter().skip(1);
     let verb = words.next()?;
     verb_key(verb, words.next(), out)
+}
+
+/// The argument page `page` holds, or `None` when it is not one page long or does not parse.
+fn parse(page: &[u8]) -> Option<program_argument_contract::ArgumentPage<'_>> {
+    let page: &[u8; program_argument_contract::PAGE_BYTES] = page.try_into().ok()?;
+    program_argument_contract::ArgumentPage::parse(page).ok()
 }
 
 #[cfg(kani)]
@@ -564,11 +570,11 @@ mod tests {
     /// An argument page carrying `words`, as a spawner receives one.
     fn page(words: &[&[u8]]) -> [u8; program_argument_contract::PAGE_BYTES] {
         let mut page = [0u8; program_argument_contract::PAGE_BYTES];
-        let mut builder = program_argument_contract::PageBuilder::new(&mut page).unwrap();
+        let mut builder = program_argument_contract::PageBuilder::new(&mut page);
         for word in words {
             builder.push(word).unwrap();
         }
-        builder.finish();
+        builder.finish().unwrap();
         page
     }
 

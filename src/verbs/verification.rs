@@ -325,8 +325,8 @@ fn a_verb_table_is_refused_for_exactly_the_first_rule_it_breaks() {
         _ => m.activation_directory,
     };
     let mut expected = Ok(());
-    for index in 0..entries {
-        let a = table[index].authorities;
+    for (index, entry) in table.iter().enumerate().take(entries) {
+        let a = entry.authorities;
         let mut undeclared = 0u16;
         for shift in 0..12 {
             let bit = ManifestAuthorities(1 << shift);
