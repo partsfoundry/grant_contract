@@ -39,6 +39,8 @@ sentence beside it.
 - After the first stranger run, the documentation states how `ShortOptions::try_new`, `verb_key`,
   `page_verb` and `narrow_by_verb` treat the inputs they refuse or ignore, what the proofs cost and
   how to depend on the crate.
+- `VERSION` is the pair 1.0, `1 << 16`, where it was 1, and its documentation lists every number it
+  covers. A test pins each of them.
 
 ## BUGS
 

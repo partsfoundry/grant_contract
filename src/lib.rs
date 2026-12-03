@@ -13,16 +13,34 @@
 
 #![no_std]
 
-/// The version of the capability slot numbers the progenitor grants into and a program reads: 1. A
-/// break bumps it, with the dated ledger entry the interface-stability discipline owes; an addition
-/// an older peer ignores does not.
-pub const VERSION: u32 = 1;
+/// This interface's version, 1.0: the breaking part in bits 31 to 16, the additions part in bits 15
+/// to 0, held at zero, so any change a peer can see raises the breaking part. It covers every
+/// number a second party compiles in:
+///
+/// - the capability slot numbers: [`DOMAIN_SLOT`], [`DIAGNOSTICS_SLOT`], [`ENTROPY_SLOT`],
+///   [`NETWORK_SLOT`], [`MACHINE_SLOT`], [`SHARE_SLOT`], [`REBOOT_SLOT`], [`SYNC_SLOT`],
+///   [`INSTALLER_SLOT`], [`INSTALLER_REPLY_SLOT`], [`CATALOG_SLOT`], [`INDEX_SOURCES_SLOT`],
+///   [`SHELL_CONFIGURATION_SLOT`] and [`POWER_MANAGEMENT_CHIP_ROUTE_SLOT`];
+/// - [`SHELL_CONFIGURATION_VIRTUAL_ADDRESS`];
+/// - each bit of [`ManifestAuthorities`], which a verb record carries;
+/// - [`MAXIMUM_VERB_BYTES`], and the key [`verb_key`] joins two words into;
+/// - [`MAXIMUM_DECLARED_SHORT_OPTIONS`], and the order of an option set's letters, which numbers
+///   their bits;
+/// - the rights [`WordGrant::rights`] and [`IndexStoreDeclaration::rights`] answer.
+///
+/// `VERSION` rides in no message, only in the pair a program declares. The types, such as
+/// [`Manifest`], are compiled in and travel in no layout this crate fixes, so a new field or
+/// variant is a breaking release of the crate and not of this version.
+pub const VERSION: u32 = 1 << 16;
 
 /// This interface's identity in a program's `INTERFACES` note: 17, naming the capability slot
 /// numbers the progenitor grants into and a program reads. The number is this interface's for good:
 /// no other interface takes it, and a format change is a new version, never a new number. A
 /// program declares the pair of this id and [`VERSION`].
 pub const INTERFACE_ID: u64 = 17;
+
+#[cfg(test)]
+mod tests;
 
 mod error;
 mod manifest;
