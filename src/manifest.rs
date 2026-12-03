@@ -126,7 +126,8 @@ impl ShortOptions {
     ///
     /// # Errors
     ///
-    /// The first rule above that `letters` breaks, checked in this order:
+    /// The length first, then each letter in turn. The first letter that breaks a rule decides the
+    /// error, so `aa-` is a repeated letter at offset 1:
     ///
     /// - [`ShortOptionsError::TooManyLetters`] for more than [`MAXIMUM_DECLARED_SHORT_OPTIONS`]
     ///   letters;
@@ -320,7 +321,7 @@ pub const SYNC_SLOT: u64 = 14;
 /// **Where a program that declares [`Manifest::reboot`] finds the board's
 /// PMIC (power management integrated circuit) route**, on a board
 /// that has one. The route runs in userspace, and restarting the machine is a kernel object the
-/// spawner hands out. Twenty-three, one past the highest slot named before it. Empty
+/// spawner hands out. Twenty-three; this crate assigns no slot 19, 20 or 22. Empty
 /// everywhere else, which is every machine CI boots. `WRITE` alone, the right to `CALL` the route.
 /// The reboot declaration carries it, since restarting the board is the only thing the route does.
 pub const POWER_MANAGEMENT_CHIP_ROUTE_SLOT: u64 = 23;
