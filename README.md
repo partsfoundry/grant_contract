@@ -107,17 +107,17 @@ a model checker. After that, `cargo kani` runs all 6 harnesses, and `cargo kani 
 runs one. A test fails when that count and the source differ.
 
 A full run takes about eight minutes on one core of a recent desktop machine. The option-set
-harness takes about six of those. The two verb-table harnesses and the verb-key harness take
-under half a minute each, and the manifest and single-verb harnesses a few seconds each. On a
-machine busy with other work, expect twice as long or more. The option-set harness sets the peak
-memory of about 6.3 gigabytes.
+harness takes about six of those. The two verb-table harnesses and the verb-key harness take about
+half a minute each, the single-verb harness about ten seconds, and the manifest harness a few
+seconds. On a machine busy with other work, expect twice as long or more. The option-set harness
+sets the peak memory of about 6.3 gigabytes.
 
 A passing run still prints lines that look like failures. Kani warns about an unstable
 `register_tool` feature and about unsupported constructs (`caller_location`, a foreign function)
 that no harness reaches. Its per-check report lists many checks as `UNREACHABLE` and describes one
-passing check as `internal error: entered unreachable code`. Its solver log prints `aborting path on
-assume(false)`. None of these is a failure. The verdict is the last
-line, `Complete - 6 successfully verified harnesses, 0 failures, 6 total.`
+passing check in each harness as `internal error: entered unreachable code`. Its solver log prints
+`aborting path on assume(false)`. None of these is a failure. The verdict is the last line,
+`Complete - 6 successfully verified harnesses, 0 failures, 6 total.`
 
 Each harness has a falsification patch in `falsifications/`: a deliberate defect that the harness
 must catch. To watch one fail, apply the patch, run its harness, then revert it:

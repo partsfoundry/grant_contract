@@ -472,8 +472,8 @@ pub fn narrow_by_verb(m: &Manifest, verbs: &[VerbGrant], verb: Option<&[u8]>) ->
 /// verb, then a space and the word after it when both fit in [`MAXIMUM_VERB_BYTES`] bytes, which is the
 /// key a verb with an option has (`list -u`). `None` for an empty verb, one longer than
 /// [`MAXIMUM_VERB_BYTES`], or one that holds a space itself. The word after it is not checked: an
-/// empty one, or one that does not fit, leaves the verb alone as the key, and one that holds a
-/// space makes a key no [`Verb`] spells, so [`narrow_by_verb`] falls back to the verb.
+/// empty one, or one that does not fit, leaves the verb alone as the key. One that holds a space
+/// makes a key no [`Verb`] spells, so [`narrow_by_verb`] falls back to the verb.
 /// [`page_verb`] reads its two words off an argument page, and a planner that reads them off a
 /// command line calls this with the same two.
 ///

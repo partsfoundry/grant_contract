@@ -24,7 +24,7 @@ Result of that run, against `bab3044`: the README was enough to build, test and 
 without reading a source file. The stranger passed 27 tests and 18 documentation tests, built the
 crate for the three bare-metal targets and checked the minimum Rust version. It proved all six Kani
 harnesses in 17 minutes 35 seconds at about 6.3 gigabytes of peak memory, on a machine busy with
-other work. Each harness failed under its falsification patch, which it then reverted. The
+other work. Each harness failed under its falsification patch, which the stranger then reverted. The
 bare-metal targets, Rust 1.88 and Kani were already installed, so the run did not show whether the
 install steps work.
 
