@@ -405,6 +405,10 @@ const fn bit(declared: bool, authority: ManifestAuthorities) -> ManifestAuthorit
 /// program runs holding only what no verb chooses, and says what it takes. A caller whose program
 /// has no verbs endows from the manifest itself and does not call this.
 ///
+/// `verb` is one word, or a verb and its option joined by one space, the key [`verb_key`] builds.
+/// The entry that spells all of `verb` wins; with none, the entry for the bytes before the first
+/// space does. So `list -x` narrows as `list` when the table has no `list -x`.
+///
 /// So a package manager's `list` cannot reach the installer or the network, just as `watch` holds
 /// exactly what `ps` holds when they are two programs. The shell calls this to plan and preview,
 /// and the spawner to endow, each with the word it read from the same argv, so they agree.
@@ -467,8 +471,11 @@ pub fn narrow_by_verb(m: &Manifest, verbs: &[VerbGrant], verb: Option<&[u8]>) ->
 /// **The key [`narrow_by_verb`] looks up for a verb and the word after it**, copied into `out`: the
 /// verb, then a space and the word after it when both fit in [`MAXIMUM_VERB_BYTES`] bytes, which is the
 /// key a verb with an option has (`list -u`). `None` for an empty verb, one longer than
-/// [`MAXIMUM_VERB_BYTES`], or one that holds a space itself. [`page_verb`] reads its two words off an
-/// argument page, and a planner that reads them off a command line calls this with the same two.
+/// [`MAXIMUM_VERB_BYTES`], or one that holds a space itself. The word after it is not checked: an
+/// empty one, or one that does not fit, leaves the verb alone as the key. One that holds a space
+/// makes a key no [`Verb`] spells, so [`narrow_by_verb`] falls back to the verb.
+/// [`page_verb`] reads its two words off an argument page, and a planner that reads them off a
+/// command line calls this with the same two.
 ///
 /// ```
 /// use grant_contract::{MAXIMUM_VERB_BYTES, verb_key};
@@ -499,8 +506,10 @@ pub fn verb_key<'o>(
 
 /// **The verb on an argument page**: its `argv[1]`, and `argv[2]` after a space when both fit,
 /// as the program will read them. A planner that assembles the page from a line reads the verb off
-/// the same page, which is what the spawner holds; `None` for a page that does not parse, has one
-/// word, or whose second is longer than [`MAXIMUM_VERB_BYTES`] or holds a space.
+/// the same page, which is what the spawner holds. `None` for a page that does not parse or has no
+/// `argv[1]`, and whenever [`verb_key`] refuses `argv[1]`: an empty word, one longer than
+/// [`MAXIMUM_VERB_BYTES`] or one holding a space. Words past `argv[2]` are not read, and `argv[2]`
+/// is treated as [`verb_key`] treats the word after its verb.
 ///
 /// ```
 /// use grant_contract::{MAXIMUM_VERB_BYTES, page_verb};

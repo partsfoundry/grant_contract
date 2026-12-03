@@ -36,6 +36,9 @@ sentence beside it.
 - `program_argument_contract` moves to its release-review revision, whose parser reads exactly one
   page. `page_verb` answers `None` for a slice that is not
   `program_argument_contract::PAGE_BYTES` long, where it read a shorter slice as far as it went.
+- After the first stranger run, the documentation states how `ShortOptions::try_new`, `verb_key`,
+  `page_verb` and `narrow_by_verb` treat the inputs they refuse or ignore, what the proofs cost and
+  how to depend on the crate.
 
 ## BUGS
 

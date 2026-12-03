@@ -85,8 +85,8 @@ properties below. Each harness has a falsification patch under `falsifications/`
 that the harness must catch. Host tests cover the same rules by example.
 
 - An option set holds exactly the letters it receives, at most sixteen ASCII letters or digits
-  with none twice, and `ShortOptions::try_new` refuses any other input with the first rule it
-  breaks.
+  with none twice. `ShortOptions::try_new` refuses any other input, with the rule its first bad
+  letter breaks when the length is in bounds.
 - `Manifest::check` refuses a manifest exactly when the option that widens its directory grant is
   one it does not declare, or its memory grant's minimum exceeds its maximum, and names the first.
 - `Verb::try_new` accepts exactly one or two words of at most sixteen bytes in all, one space
@@ -107,14 +107,17 @@ a model checker. After that, `cargo kani` runs all 6 harnesses, and `cargo kani 
 runs one. A test fails when that count and the source differ.
 
 A full run takes about eight minutes on one core of a recent desktop machine. The option-set
-harness takes about six of those. The two verb-table harnesses and the verb-key harness take
-under half a minute each, and the manifest and single-verb harnesses a few seconds each.
+harness takes about six of those. The two verb-table harnesses and the verb-key harness take about
+half a minute each, the single-verb harness about ten seconds, and the manifest harness a few
+seconds. On a machine busy with other work, expect twice as long or more. The option-set harness
+sets the peak memory of about 6.3 gigabytes.
 
 A passing run still prints lines that look like failures. Kani warns about an unstable
 `register_tool` feature and about unsupported constructs (`caller_location`, a foreign function)
-that no harness reaches. Its per-check report lists many checks as `UNREACHABLE`, and its solver
-log prints `aborting path on assume(false)`. None of these is a failure. The verdict is the last
-line, `Complete - 6 successfully verified harnesses, 0 failures, 6 total.`
+that no harness reaches. Its per-check report lists many checks as `UNREACHABLE` and describes one
+passing check in each harness as `internal error: entered unreachable code`. Its solver log prints
+`aborting path on assume(false)`. None of these is a failure. The verdict is the last line,
+`Complete - 6 successfully verified harnesses, 0 failures, 6 total.`
 
 Each harness has a falsification patch in `falsifications/`: a deliberate defect that the harness
 must catch. To watch one fail, apply the patch, run its harness, then revert it:
@@ -132,6 +135,19 @@ cargo test
 rustup target add x86_64-unknown-none aarch64-unknown-none-softfloat riscv64imac-unknown-none-elf
 cargo build --lib --target x86_64-unknown-none   # also aarch64-unknown-none-softfloat, riscv64imac-unknown-none-elf
 ```
+
+## Using it
+
+The project has not published this crate, and publishing is on hold. Depend on it by git, pinned to
+a commit of this repository's `main` and never to a branch:
+
+```toml
+[dependencies]
+grant_contract = { git = "https://github.com/partsfoundry/grant_contract", rev = "<full commit hash>" }
+```
+
+A program that builds an argument page for `page_verb` also depends on `program_argument_contract`,
+at the revision this crate's `Cargo.toml` pins.
 
 ## BUGS
 
