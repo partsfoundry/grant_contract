@@ -5,6 +5,9 @@
 [![license](https://img.shields.io/badge/license-MIT%20OR%20Apache--2.0-blue.svg)](https://github.com/partsfoundry/grant_contract#license)
 [![minimum Rust version](https://img.shields.io/badge/rust-1.88%2B-blue.svg)](https://github.com/partsfoundry/grant_contract/blob/main/Cargo.toml)
 
+> This crate moved to the module `moho_abi::grant` in [nifeos/moho_abi](https://github.com/nifeos/moho_abi).
+> This repository is archived, and no change lands here.
+
 What a program declares it can receive, as types, in a capability system where a program holds
 only what its spawner hands it. A `Manifest` names each grant a program accepts: an integer
 argument, memory, one file, one directory, its words, its output and input streams, and the
